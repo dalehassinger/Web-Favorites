@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="StartPage" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>StartPage — Personal Dashboard</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <!-- Dynamic Wallpaper Layer -->
+  <div id="wallpaper-layer" class="wallpaper-layer" aria-hidden="true"></div>
+  <div id="wallpaper-overlay" class="wallpaper-overlay" aria-hidden="true"></div>
+
+  <!-- Main App Shell -->
+  <div class="app-shell">
+    <!-- Top Header & Navigation -->
+    <header class="top-bar glass-surface" role="banner">
+      <div class="top-bar-left">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">✦</span>
+          <span class="brand-name" id="brand-title">StartPage</span>
+        </div>
+
+        <!-- Tab-Driven Menu -->
+        <nav class="tabs-nav" aria-label="Dashboard tabs">
+          <div id="tabs-list" class="tabs-list" role="tablist"></div>
+          <button id="add-tab-btn" class="icon-btn subtle" title="Add new tab" aria-label="Add new tab">
+            <span aria-hidden="true">＋</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="top-bar-center">
+        <form id="search-form" class="search-bar glass-input" role="search">
+          <select id="search-engine" aria-label="Search mode" title="Search mode">
+            <option value="filter">Filter Page</option>
+            <option value="google">Google</option>
+            <option value="duckduckgo">DuckDuckGo</option>
+            <option value="bing">Bing</option>
+          </select>
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Filter favorites or search the web…"
+            autocomplete="off"
+            aria-label="Search or filter"
+          />
+          <button type="button" id="search-clear" class="icon-btn tiny hidden" aria-label="Clear search">✕</button>
+        </form>
+      </div>
+
+      <div class="top-bar-right">
+        <button id="add-widget-btn" class="pill-btn primary" title="Add widget to current tab">
+          <span aria-hidden="true">＋</span>
+          <span class="btn-label">Widget</span>
+        </button>
+
+        <button id="icloud-sync-btn" class="pill-btn" title="iCloud Drive Sync (Save / Load JSON)">
+          <span aria-hidden="true">☁️</span>
+          <span class="btn-label">iCloud Sync</span>
+          <span id="sync-dot" class="sync-dot hidden" title="Unsynced local changes"></span>
+        </button>
+
+        <button id="edit-mode-btn" class="icon-btn" title="Toggle layout edit mode" aria-pressed="false" aria-label="Toggle edit mode">
+          <span aria-hidden="true">✎</span>
+        </button>
+
+        <button id="settings-btn" class="icon-btn" title="Settings & Appearance" aria-label="Settings">
+          <span aria-hidden="true">⚙</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Tab Controls Sub-bar (shown when in edit mode or quick column adjust) -->
+    <div id="tab-controls-bar" class="tab-controls-bar glass-surface hidden">
+      <div class="tab-controls-left">
+        <span class="control-label">Active Tab:</span>
+        <strong id="active-tab-name-display">Home</strong>
+        <button id="rename-tab-btn" class="text-btn">Rename</button>
+        <button id="delete-tab-btn" class="text-btn danger">Delete Tab</button>
+      </div>
+      <div class="tab-controls-right">
+        <label class="inline-control">
+          <span>Columns:</span>
+          <input id="tab-columns-range" type="range" min="1" max="6" step="1" value="3" />
+          <span id="tab-columns-value" class="badge">3</span>
+        </label>
+        <button id="done-edit-btn" class="pill-btn primary small">Done</button>
+      </div>
+    </div>
+
+    <!-- Main Multi-Column Grid -->
+    <main id="dashboard-grid" class="dashboard-grid" role="main" aria-live="polite"></main>
+  </div>
+
+  <!-- Hidden file input for iCloud Drive JSON & Bookmark HTML import -->
+  <input id="icloud-file-input" type="file" accept=".json,application/json" class="hidden" />
+  <input id="bookmarks-html-input" type="file" accept=".html,.htm,text/html" class="hidden" />
+  <input id="wallpaper-file-input" type="file" accept="image/*" class="hidden" />
+
+  <!-- Modal Backdrop & Dialog -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card glass-surface">
+      <div class="modal-header">
+        <h2 id="modal-title">Modal</h2>
+        <button id="modal-close-btn" class="icon-btn" aria-label="Close modal">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+</body>
+</html>
