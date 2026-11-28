@@ -4,10 +4,11 @@ A lightweight, zero-build personal start page with adaptive glassmorphism UI, mu
 
 ## Live Web Page
 
-- **GitHub Pages URL:** `https://<your-github-username>.github.io/Web-Favorites/` *(replace `<your-github-username>` with your GitHub username after enabling GitHub Pages below)*
+- **Live StartPage (GitHub Pages):** https://dalehassinger.github.io/Web-Favorites/
+- **GitHub Repository:** https://github.com/dalehassinger/Web-Favorites
 
 ### Using the Hosted Page (For Any User — No Setup Required)
-Anyone can open and use the GitHub-hosted StartPage directly as their personal start page without forking or hosting their own copy:
+Anyone is welcome to use https://dalehassinger.github.io/Web-Favorites/ (from https://github.com/dalehassinger/Web-Favorites) directly as their personal start page, or fork the repo to host their own copy:
 - **Your data stays 100% private to you:** Everything you add (favorites, tabs, notes, stocks, news topics, and appearance settings) is saved only in **your own browser's `localStorage`**.
 - **Sync across your own devices:** Use **☁️ iCloud Sync** to save and load your own private `startpage-sync.json` file in your iCloud Drive (or any local folder). The site owner and other users cannot see your data.
 
@@ -32,7 +33,7 @@ git init
 git add .
 git commit -m "Initial StartPage setup"
 git branch -M main
-git remote add origin https://github.com/<your-github-username>/Web-Favorites.git
+git remote add origin https://github.com/dalehassinger/Web-Favorites.git
 git push -u origin main
 ```
 
@@ -42,7 +43,7 @@ git push -u origin main
 1. Open your repository on GitHub and go to **Settings → Pages** (in the left sidebar).
 2. Under **Build and deployment → Source**, select **Deploy from a branch**.
 3. Under **Branch**, choose **`main`** and **`/ (root)`**, then click **Save**.
-4. Wait ~1–2 minutes and refresh the **Settings → Pages** page—your live URL (`https://<your-github-username>.github.io/Web-Favorites/`) will appear at the top.
+4. Wait ~1–2 minutes and refresh the **Settings → Pages** page—your live URL (`https://dalehassinger.github.io/Web-Favorites/`) will appear at the top.
 5. Update the **Live Web Page** link at the top of this `README.md` with your actual URL.
 
 ### 4. Open on iPhone, iPad & Desktop
