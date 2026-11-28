@@ -447,7 +447,7 @@
 
   function buildWidgetCard(widget, tab) {
     const card = document.createElement("section");
-    card.className = "widget-card glass-surface";
+    card.className = "widget-card glass-surface" + (widget.collapsed ? " collapsed" : "");
     card.dataset.widgetId = widget.id;
     card.draggable = editMode;
 
@@ -466,10 +466,30 @@
 
     const titleWrap = document.createElement("div");
     titleWrap.className = "widget-title-wrap";
+    titleWrap.title = "Click to collapse or expand";
     titleWrap.innerHTML = `<span class="widget-icon">${escapeHtml(widget.icon || "✦")}</span><h3 class="widget-title">${escapeHtml(widget.title)}</h3>`;
 
     const actions = document.createElement("div");
     actions.className = "widget-actions";
+
+    const collapseBtn = document.createElement("button");
+    collapseBtn.className = "icon-btn tiny";
+    collapseBtn.title = widget.collapsed ? "Expand widget" : "Collapse widget";
+    collapseBtn.setAttribute("aria-expanded", String(!widget.collapsed));
+    collapseBtn.textContent = widget.collapsed ? "▸" : "▾";
+
+    const toggleCollapse = () => {
+      widget.collapsed = !widget.collapsed;
+      saveState();
+      card.classList.toggle("collapsed", widget.collapsed);
+      collapseBtn.textContent = widget.collapsed ? "▸" : "▾";
+      collapseBtn.title = widget.collapsed ? "Expand widget" : "Collapse widget";
+      collapseBtn.setAttribute("aria-expanded", String(!widget.collapsed));
+    };
+
+    collapseBtn.addEventListener("click", toggleCollapse);
+    titleWrap.addEventListener("click", toggleCollapse);
+    actions.appendChild(collapseBtn);
 
     if (widget.type === "bookmarks") {
       const addLinkBtn = document.createElement("button");

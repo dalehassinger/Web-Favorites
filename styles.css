@@ -522,6 +522,15 @@ body {
   transform: scale(0.98);
 }
 
+.widget-card.collapsed {
+  padding: 11px 15px;
+  gap: 0;
+}
+
+.widget-card.collapsed .widget-body {
+  display: none;
+}
+
 .widget-header {
   display: flex;
   align-items: center;
@@ -534,6 +543,8 @@ body {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  cursor: pointer;
+  flex: 1;
 }
 
 .widget-icon {
