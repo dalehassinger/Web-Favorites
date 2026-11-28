@@ -597,6 +597,36 @@ body.edit-mode .widget-card {
   transform: translateX(2px);
 }
 
+.bm-drag-handle {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  letter-spacing: -1px;
+  cursor: grab;
+  opacity: 0.35;
+  user-select: none;
+  flex-shrink: 0;
+  transition: opacity var(--transition);
+}
+
+.bookmark-item:hover .bm-drag-handle,
+body.edit-mode .bm-drag-handle {
+  opacity: 0.9;
+}
+
+.bookmark-item.bm-dragging {
+  opacity: 0.4;
+}
+
+.bookmark-item.bm-insert-before {
+  border-top: 2px solid var(--accent);
+}
+
+.bookmarks-list.bm-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
 .bookmark-link {
   display: flex;
   align-items: center;

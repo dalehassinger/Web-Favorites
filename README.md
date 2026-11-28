@@ -1,28 +1,74 @@
 # StartPage — Personal Web Favorites & Dashboard
 
-A lightweight, zero-build personal start page with adaptive glassmorphism UI, multi-column tabs, local weather, stock/crypto tickers (including `AVGO`), custom topic news, and **iCloud Drive JSON Sync** across Mac, iPhone, and iPad.
+A lightweight, zero-build personal start page with adaptive glassmorphism UI, multi-column tabs, local + hourly weather, auto-refreshing stock/crypto tickers (including `AVGO`), custom topic news, and **iCloud Drive JSON Sync** across Mac, iPhone, and iPad.
 
-## Quick Start (Local)
+## Live Web Page
 
-1. Open `index.html` directly in **Safari**, **Firefox**, or **Chrome** (or run a local server such as `python3 -m http.server 8080`).
-2. To access the same page on **Mac, iPhone, and iPad**, copy this folder into **iCloud Drive** (e.g. `iCloud Drive/StartPage/`):
-   - On **Mac**: Open `index.html` from iCloud Drive in Safari, Chrome, or Firefox and set it as your homepage / new tab.
-   - On **iPhone / iPad**: Open the **Files** app → `iCloud Drive/StartPage/index.html` (or host it privately/locally and use **Share → Add to Home Screen** in Safari).
+- **GitHub Pages URL:** `https://<your-github-username>.github.io/Web-Favorites/` *(replace `<your-github-username>` with your GitHub username after enabling GitHub Pages below)*
+
+> **Privacy Note:** GitHub only hosts the generic app files (`index.html`, `styles.css`, `app.js`). Your personal favorites, notes, stocks, and settings are **never** stored on GitHub—`.gitignore` excludes `startpage-sync.json`, which stays private in your **iCloud Drive** and browser `localStorage`.
+
+---
+
+## Step-by-Step: Host on GitHub Pages (Works on Desktop, iPhone & iPad)
+
+Hosting on GitHub Pages gives you an `https://` URL that works in **Firefox, Safari, and Chrome** on **Mac, iPhone, and iPad** (including Firefox on iOS, which cannot open local `file://` HTML files from iCloud Drive).
+
+### 1. Create a Repository on GitHub
+1. Sign in to [GitHub](https://github.com) and click **＋ → New repository**.
+2. Name it `Web-Favorites` (Public or Private—note that free GitHub accounts require a Public repo for GitHub Pages, which is safe because no personal data is in the repo).
+3. Leave **"Add a README"** unchecked, then click **Create repository**.
+
+### 2. Push This Folder to GitHub
+Open Terminal in `/Users/dalehassinger/Documents/GitHub/Web-Favorites` and run:
+
+```bash
+git init
+git add .
+git commit -m "Initial StartPage setup"
+git branch -M main
+git remote add origin https://github.com/<your-github-username>/Web-Favorites.git
+git push -u origin main
+```
+
+*(Double-check that `startpage-sync.json` is listed in `.gitignore` so it is never pushed.)*
+
+### 3. Enable GitHub Pages
+1. Open your repository on GitHub and go to **Settings → Pages** (in the left sidebar).
+2. Under **Build and deployment → Source**, select **Deploy from a branch**.
+3. Under **Branch**, choose **`main`** and **`/ (root)`**, then click **Save**.
+4. Wait ~1–2 minutes and refresh the **Settings → Pages** page—your live URL (`https://<your-github-username>.github.io/Web-Favorites/`) will appear at the top.
+5. Update the **Live Web Page** link at the top of this `README.md` with your actual URL.
+
+### 4. Open on iPhone, iPad & Desktop
+- **iPhone / iPad (Firefox, Safari, Chrome):** Open your GitHub Pages URL and bookmark it (or in Safari tap **Share → Add to Home Screen**).
+- **Load your personal favorites:** Tap **☁️ iCloud Sync → 📂 Load from iCloud Drive** and select your `startpage-sync.json` from the iOS Files app / macOS Finder.
+
+---
+
+## Quick Start (Local Only)
+
+- Open `index.html` directly in **Safari**, **Firefox**, or **Chrome** on Mac, or run a local server (`python3 -m http.server 8080` → `http://localhost:8080`) if you want the native folder picker when saving `startpage-sync.json`.
+
+---
 
 ## Syncing Across Devices via iCloud Drive
 
 All changes auto-save immediately in your browser's `localStorage`. To sync across Desktop, iPhone, and iPad:
 
 1. Click **☁️ iCloud Sync** in the top bar.
-2. Click **Save to iCloud Drive (`startpage-sync.json`)** and save the file into `iCloud Drive/StartPage/startpage-sync.json`.
-3. On your other device, click **☁️ iCloud Sync → Load from iCloud Drive** and select `startpage-sync.json`.
+2. Save `startpage-sync.json` to your **iCloud Drive** (on iPhone/iPad, tap **📤 Share / Save to Files → iCloud Drive**).
+3. On your other device, click **☁️ iCloud Sync → 📂 Load from iCloud Drive** and select `startpage-sync.json`.
 
-## Widgets Included
+---
 
-- **Favorites / Bookmarks**: Add, edit, delete, and filter links with automatic favicons. Supports importing standard `.html` browser bookmark exports.
-- **Local Weather**: Uses browser geolocation (or a custom city in widget `⋯` settings) via Open-Meteo (no API key required).
+## Widgets & Features
+
+- **Multiple Favorites Groups**: Add multiple **Favorites Group** widgets, drag single favorites between groups (or reorder within a group), or use **Edit → Favorites Group** on iPhone/iPad. Supports automatic favicons and `.html` browser bookmark import.
+- **Local & Hourly Weather**: Uses browser geolocation (or a custom city in `⋯` settings) via Open-Meteo with °F/°C toggle, 3-day forecast, and a 12-hour scrollable hourly forecast.
 - **Stocks & Crypto (`AVGO`, `AAPL`, `NVDA`, `BTC-USD`, etc.)**:
-  - **TradingView Embed mode** (in widget `⋯` settings): Live prices with zero API key needed.
-  - **Native Glass Cards mode**: Live crypto via CoinGecko + live US stocks via an optional free [Finnhub](https://finnhub.io/) API key in **⚙ Settings**.
-- **Custom News**: Pick your own topics (`AI & Tech`, `Semiconductors`, `Finance`, etc.) or add a custom RSS feed URL.
+  - Automatically pulls live stock & crypto quotes with no API key required (with optional Finnhub key in **⚙ Settings** or **TradingView Embed** mode in `⋯` settings).
+  - Configurable auto-refresh interval in `⋯` settings (**15 min**, **30 min**, **5 min**, **60 min**, or **Manual**).
+- **Custom News**: Pick your own topic chips (`AI & Tech`, `Semiconductors`, `Finance`, etc.) or add a custom RSS feed URL.
 - **Clock & Date**, **Quick Notes**, and **Custom Embed** widgets.
+- **Adaptive Glassmorphism UI**: Auto Light/Dark/System theme, adjustable card opacity & blur, and custom wallpapers.

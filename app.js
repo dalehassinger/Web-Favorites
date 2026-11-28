@@ -209,6 +209,7 @@
   let editMode = false;
   let searchQuery = "";
   let draggedWidgetId = null;
+  let draggedBookmark = null; // { widgetId, bookmarkId }
   let fileHandle = null; // Optional File System Access handle for Chromium desktop
   let runtimeCache = loadCache();
   let clockTimer = null;
@@ -450,8 +451,8 @@
     card.dataset.widgetId = widget.id;
     card.draggable = editMode;
 
-    card.addEventListener("dragstart", () => {
-      if (!editMode) return;
+    card.addEventListener("dragstart", (e) => {
+      if (!editMode || draggedBookmark) return;
       draggedWidgetId = widget.id;
       card.classList.add("dragging");
     });
@@ -573,6 +574,34 @@
   // ==========================================================================
   // Widget: Bookmarks / Favorites
   // ==========================================================================
+  function moveBookmarkBetweenGroups(fromWidgetId, bookmarkId, toWidgetId, targetBookmarkId = null) {
+    const tab = getActiveTab();
+    const fromWidget = tab.widgets.find((w) => w.id === fromWidgetId && w.type === "bookmarks");
+    const toWidget = tab.widgets.find((w) => w.id === toWidgetId && w.type === "bookmarks");
+    if (!fromWidget || !toWidget) return;
+
+    const fromItems = fromWidget.config.items || [];
+    const idx = fromItems.findIndex((b) => b.id === bookmarkId);
+    if (idx === -1) return;
+
+    const [moved] = fromItems.splice(idx, 1);
+    toWidget.config.items = toWidget.config.items || [];
+
+    if (targetBookmarkId) {
+      const targetIdx = toWidget.config.items.findIndex((b) => b.id === targetBookmarkId);
+      if (targetIdx !== -1) {
+        toWidget.config.items.splice(targetIdx, 0, moved);
+      } else {
+        toWidget.config.items.push(moved);
+      }
+    } else {
+      toWidget.config.items.push(moved);
+    }
+
+    saveState();
+    renderGrid();
+  }
+
   function renderBookmarksWidget(widget, container) {
     const items = widget.config.items || [];
     const q = searchQuery.trim().toLowerCase();
@@ -584,22 +613,95 @@
         )
       : items;
 
-    if (filtered.length === 0) {
-      container.innerHTML = `<div class="widget-status">${
-        q ? "No matching favorites." : "No favorites yet. Click ＋ to add one."
-      }</div>`;
-      return;
-    }
-
     const list = document.createElement("div");
     list.className = "bookmarks-list";
+
+    // Allow dropping a favorite onto any Favorites Group (including empty ones)
+    list.addEventListener("dragover", (e) => {
+      if (!draggedBookmark) return;
+      e.preventDefault();
+      e.stopPropagation();
+      list.classList.add("bm-drop-target");
+    });
+    list.addEventListener("dragleave", (e) => {
+      if (!list.contains(e.relatedTarget)) {
+        list.classList.remove("bm-drop-target");
+      }
+    });
+    list.addEventListener("drop", (e) => {
+      if (!draggedBookmark) return;
+      e.preventDefault();
+      e.stopPropagation();
+      list.classList.remove("bm-drop-target");
+      const { widgetId: fromId, bookmarkId } = draggedBookmark;
+      draggedBookmark = null;
+      moveBookmarkBetweenGroups(fromId, bookmarkId, widget.id, null);
+    });
+
+    if (filtered.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "widget-status";
+      empty.textContent = q
+        ? "No matching favorites."
+        : "No favorites yet. Click ＋ to add or drag a favorite here.";
+      list.appendChild(empty);
+      container.appendChild(list);
+      return;
+    }
 
     filtered.forEach((bm) => {
       const row = document.createElement("div");
       row.className = "bookmark-item";
+      row.draggable = true;
+
+      row.addEventListener("dragstart", (e) => {
+        e.stopPropagation();
+        draggedBookmark = { widgetId: widget.id, bookmarkId: bm.id };
+        row.classList.add("bm-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", bm.id);
+        }
+      });
+
+      row.addEventListener("dragend", () => {
+        row.classList.remove("bm-dragging");
+        draggedBookmark = null;
+        document.querySelectorAll(".bm-drop-target, .bm-insert-before").forEach((el) => {
+          el.classList.remove("bm-drop-target", "bm-insert-before");
+        });
+      });
+
+      row.addEventListener("dragover", (e) => {
+        if (!draggedBookmark || draggedBookmark.bookmarkId === bm.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        row.classList.add("bm-insert-before");
+      });
+
+      row.addEventListener("dragleave", () => {
+        row.classList.remove("bm-insert-before");
+      });
+
+      row.addEventListener("drop", (e) => {
+        if (!draggedBookmark || draggedBookmark.bookmarkId === bm.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        row.classList.remove("bm-insert-before");
+        list.classList.remove("bm-drop-target");
+        const { widgetId: fromId, bookmarkId } = draggedBookmark;
+        draggedBookmark = null;
+        moveBookmarkBetweenGroups(fromId, bookmarkId, widget.id, bm.id);
+      });
+
+      const handle = document.createElement("span");
+      handle.className = "bm-drag-handle";
+      handle.title = "Drag to reorder or move to another group";
+      handle.textContent = "⋮⋮";
 
       const link = document.createElement("a");
       link.className = "bookmark-link";
+      link.draggable = false;
       link.href = sanitizeUrl(bm.url);
       if (widget.config.openInNewTab !== false) {
         link.target = "_blank";
@@ -611,6 +713,7 @@
       img.className = "bookmark-favicon";
       img.alt = "";
       img.loading = "lazy";
+      img.draggable = false;
       img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
       img.addEventListener("error", () => {
         const fallback = document.createElement("span");
@@ -624,7 +727,7 @@
       meta.innerHTML = `<span class="bookmark-name">${escapeHtml(bm.name)}</span><span class="bookmark-url">${escapeHtml(domain)}</span>`;
 
       link.append(img, meta);
-      row.appendChild(link);
+      row.append(handle, link);
 
       const controls = document.createElement("div");
       controls.className = "bookmark-item-controls edit-only";
@@ -1136,6 +1239,13 @@
     const widget = tab.widgets.find((w) => w.id === widgetId);
     if (!widget) return;
     const existing = bookmarkId ? widget.config.items.find((b) => b.id === bookmarkId) : null;
+    const groups = tab.widgets.filter((w) => w.type === "bookmarks");
+    const groupOptions = groups
+      .map(
+        (g) =>
+          `<option value="${escapeHtml(g.id)}" ${g.id === widget.id ? "selected" : ""}>${escapeHtml(g.icon || "★")} ${escapeHtml(g.title)}</option>`
+      )
+      .join("");
 
     openModal(
       existing ? "Edit Favorite" : "Add Favorite",
@@ -1148,6 +1258,11 @@
           <label for="bm-url">URL</label>
           <input id="bm-url" class="form-control" value="${escapeHtml(existing ? existing.url : "")}" placeholder="https://www.apple.com" />
         </div>
+        ${groups.length > 1 ? `
+        <div class="form-group">
+          <label for="bm-group">Favorites Group</label>
+          <select id="bm-group" class="form-control">${groupOptions}</select>
+        </div>` : ""}
       `,
       [
         { label: "Cancel", onClick: closeModal },
@@ -1159,11 +1274,19 @@
             const url = $("#bm-url").value.trim();
             if (!url) return showToast("Please enter a URL.");
             const finalName = name || getDomain(url);
+            const targetGroupId = $("#bm-group") ? $("#bm-group").value : widget.id;
             if (existing) {
               existing.name = finalName;
               existing.url = sanitizeUrl(url);
+              if (targetGroupId !== widget.id) {
+                moveBookmarkBetweenGroups(widget.id, existing.id, targetGroupId, null);
+                closeModal();
+                return;
+              }
             } else {
-              widget.config.items.push({ id: uid("b"), name: finalName, url: sanitizeUrl(url) });
+              const targetWidget = tab.widgets.find((w) => w.id === targetGroupId) || widget;
+              targetWidget.config.items = targetWidget.config.items || [];
+              targetWidget.config.items.push({ id: uid("b"), name: finalName, url: sanitizeUrl(url) });
             }
             saveState();
             closeModal();
