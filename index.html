@@ -31,12 +31,12 @@
         <nav class="tabs-nav" aria-label="Dashboard tabs">
           <div id="tabs-list" class="tabs-list" role="tablist"></div>
           <button id="add-tab-btn" class="icon-btn subtle" title="Add new tab" aria-label="Add new tab">
-            <span aria-hidden="true">＋</span>
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
         </nav>
 
         <button id="toggle-menu-btn" class="icon-btn subtle menu-toggle-btn" title="Collapse or expand controls" aria-label="Toggle controls" aria-expanded="true">
-          <span aria-hidden="true">▴</span>
+          <svg class="ui-icon chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
         </button>
       </div>
 
@@ -55,36 +55,39 @@
             autocomplete="off"
             aria-label="Search or filter"
           />
-          <button type="button" id="search-clear" class="icon-btn tiny hidden" aria-label="Clear search">✕</button>
+          <kbd id="search-kbd-hint" class="kbd-hint" aria-hidden="true">⌘K</kbd>
+          <button type="button" id="search-clear" class="icon-btn tiny hidden" aria-label="Clear search">
+            <svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
         </form>
       </div>
 
       <div class="top-bar-right">
         <button id="expand-all-btn" class="icon-btn" title="Open all widgets" aria-label="Open all widgets">
-          <span aria-hidden="true">⊞</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/></svg>
         </button>
 
         <button id="collapse-all-btn" class="icon-btn" title="Collapse all widgets" aria-label="Collapse all widgets">
-          <span aria-hidden="true">⊟</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 12h8"/></svg>
         </button>
 
         <button id="add-widget-btn" class="pill-btn primary" title="Add widget to current tab">
-          <span aria-hidden="true">＋</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <span class="btn-label">Widget</span>
         </button>
 
         <button id="icloud-sync-btn" class="pill-btn" title="iCloud Drive Sync (Save / Load JSON)">
-          <span aria-hidden="true">☁️</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
           <span class="btn-label">iCloud Sync</span>
           <span id="sync-dot" class="sync-dot hidden" title="Unsynced local changes"></span>
         </button>
 
         <button id="edit-mode-btn" class="icon-btn" title="Toggle layout edit mode" aria-pressed="false" aria-label="Toggle edit mode">
-          <span aria-hidden="true">✎</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
         </button>
 
         <button id="settings-btn" class="icon-btn" title="Settings & Appearance" aria-label="Settings">
-          <span aria-hidden="true">⚙</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </div>
     </header>
@@ -120,7 +123,9 @@
     <div class="modal-card glass-surface">
       <div class="modal-header">
         <h2 id="modal-title">Modal</h2>
-        <button id="modal-close-btn" class="icon-btn" aria-label="Close modal">✕</button>
+        <button id="modal-close-btn" class="icon-btn subtle" aria-label="Close modal">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
       <div id="modal-body" class="modal-body"></div>
       <div id="modal-footer" class="modal-footer"></div>

@@ -53,6 +53,20 @@
     "Apple",
   ];
 
+  const WIDGET_COLORS = [
+    { id: "auto", name: "Auto", dot: "linear-gradient(135deg, #38bdf8, #a78bfa)" },
+    { id: "none", name: "Neutral", dot: "rgba(148, 163, 184, 0.35)" },
+    { id: "blue", name: "Blue", dot: "#38bdf8" },
+    { id: "indigo", name: "Indigo", dot: "#818cf8" },
+    { id: "teal", name: "Teal", dot: "#2dd4bf" },
+    { id: "emerald", name: "Emerald", dot: "#34d399" },
+    { id: "amber", name: "Amber", dot: "#fbbf24" },
+    { id: "rose", name: "Rose", dot: "#fb7185" },
+    { id: "violet", name: "Violet", dot: "#a78bfa" },
+  ];
+
+  const AUTO_WIDGET_COLOR_CYCLE = ["blue", "teal", "indigo", "amber", "emerald", "rose", "violet"];
+
   function uid(prefix) {
     return prefix + "_" + Math.random().toString(36).slice(2, 9);
   }
@@ -309,6 +323,16 @@
   // ==========================================================================
   const $ = (sel) => document.querySelector(sel);
 
+  const ICONS = {
+    chevron: '<svg class="ui-icon sm chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    plus: '<svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    refresh: '<svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
+    external: '<svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+    more: '<svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+    close: '<svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    edit: '<svg class="ui-icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+  };
+
   function showToast(msg) {
     const container = $("#toast-container");
     const el = document.createElement("div");
@@ -327,6 +351,14 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function decodeHtmlEntities(str) {
+    const raw = String(str || "");
+    if (!raw.includes("&")) return raw;
+    const ta = document.createElement("textarea");
+    ta.innerHTML = raw;
+    return ta.value;
   }
 
   function sanitizeUrl(url) {
@@ -373,7 +405,6 @@
     if (topBar) topBar.classList.toggle("menu-collapsed", collapsed);
     if (btn) {
       btn.setAttribute("aria-expanded", String(!collapsed));
-      btn.innerHTML = `<span aria-hidden="true">${collapsed ? "▾" : "▴"}</span>`;
       btn.title = collapsed ? "Show controls" : "Hide controls";
     }
   }
@@ -434,7 +465,8 @@
     });
 
     spannedWidgets.forEach(({ widget, span }) => {
-      const card = buildWidgetCard(widget, tab);
+      const idx = tab.widgets.indexOf(widget);
+      const card = buildWidgetCard(widget, tab, idx);
       card.classList.add("embed-spanned");
       card.style.gridColumn = `span ${span}`;
       grid.appendChild(card);
@@ -468,7 +500,8 @@
 
     columnWidgets.forEach((widget) => {
       const targetCol = Math.min(Math.max(0, widget.column || 0), colCount - 1);
-      const card = buildWidgetCard(widget, tab);
+      const idx = tab.widgets.indexOf(widget);
+      const card = buildWidgetCard(widget, tab, idx);
       columns[targetCol].appendChild(card);
     });
 
@@ -506,10 +539,18 @@
     renderGrid();
   }
 
-  function buildWidgetCard(widget, tab) {
+  function buildWidgetCard(widget, tab, widgetIndex = 0) {
     const card = document.createElement("section");
     card.className = "widget-card glass-surface" + (widget.collapsed ? " collapsed" : "");
     card.dataset.widgetId = widget.id;
+    const explicitColor = widget.color;
+    const resolvedColor =
+      explicitColor === "none"
+        ? "none"
+        : explicitColor && explicitColor !== "auto"
+          ? explicitColor
+          : AUTO_WIDGET_COLOR_CYCLE[Math.max(0, widgetIndex) % AUTO_WIDGET_COLOR_CYCLE.length];
+    card.dataset.color = resolvedColor;
     card.draggable = editMode;
 
     card.addEventListener("dragstart", (e) => {
@@ -564,26 +605,29 @@
     collapseBtn.className = "icon-btn tiny collapse-btn";
     collapseBtn.title = widget.collapsed ? "Expand widget" : "Collapse widget";
     collapseBtn.setAttribute("aria-expanded", String(!widget.collapsed));
-    collapseBtn.textContent = widget.collapsed ? "▸" : "▾";
+    collapseBtn.innerHTML = ICONS.chevron;
 
     const toggleCollapse = () => {
       widget.collapsed = !widget.collapsed;
       saveState();
       card.classList.toggle("collapsed", widget.collapsed);
-      collapseBtn.textContent = widget.collapsed ? "▸" : "▾";
       collapseBtn.title = widget.collapsed ? "Expand widget" : "Collapse widget";
       collapseBtn.setAttribute("aria-expanded", String(!widget.collapsed));
     };
 
     collapseBtn.addEventListener("click", toggleCollapse);
-    titleWrap.addEventListener("click", toggleCollapse);
+    titleWrap.addEventListener("click", (e) => {
+      if (e.target.closest(".widget-drag-grip")) return;
+      toggleCollapse();
+    });
     actions.appendChild(collapseBtn);
 
     if (widget.type === "bookmarks") {
       const addLinkBtn = document.createElement("button");
       addLinkBtn.className = "icon-btn tiny";
       addLinkBtn.title = "Add favorite link";
-      addLinkBtn.textContent = "＋";
+      addLinkBtn.setAttribute("aria-label", "Add favorite link");
+      addLinkBtn.innerHTML = ICONS.plus;
       addLinkBtn.addEventListener("click", () => openBookmarkModal(widget.id));
       actions.appendChild(addLinkBtn);
     }
@@ -592,7 +636,8 @@
       const refreshBtn = document.createElement("button");
       refreshBtn.className = "icon-btn tiny";
       refreshBtn.title = "Refresh";
-      refreshBtn.textContent = "↻";
+      refreshBtn.setAttribute("aria-label", "Refresh");
+      refreshBtn.innerHTML = ICONS.refresh;
       refreshBtn.addEventListener("click", () => {
         delete runtimeCache[widget.id];
         delete runtimeCache["sun_" + widget.id];
@@ -614,7 +659,7 @@
       openTabBtn.href = sanitizeUrl(widget.config.url);
       openTabBtn.target = "_blank";
       openTabBtn.rel = "noopener noreferrer";
-      openTabBtn.textContent = "↗";
+      openTabBtn.innerHTML = ICONS.external;
       openTabBtn.style.textDecoration = "none";
       actions.appendChild(openTabBtn);
     }
@@ -622,13 +667,15 @@
     const cfgBtn = document.createElement("button");
     cfgBtn.className = "icon-btn tiny";
     cfgBtn.title = "Widget settings";
-    cfgBtn.textContent = "⋯";
+    cfgBtn.setAttribute("aria-label", "Widget settings");
+    cfgBtn.innerHTML = ICONS.more;
     cfgBtn.addEventListener("click", () => openWidgetSettingsModal(widget.id));
 
     const delBtn = document.createElement("button");
     delBtn.className = "icon-btn tiny edit-only";
     delBtn.title = "Remove widget";
-    delBtn.textContent = "✕";
+    delBtn.setAttribute("aria-label", "Remove widget");
+    delBtn.innerHTML = ICONS.close;
     delBtn.addEventListener("click", () => {
       if (!confirm(`Delete widget "${widget.title}"?`)) return;
       tab.widgets = tab.widgets.filter((w) => w.id !== widget.id);
@@ -843,13 +890,15 @@
       const editBtn = document.createElement("button");
       editBtn.className = "icon-btn tiny";
       editBtn.title = "Edit favorite";
-      editBtn.textContent = "✎";
+      editBtn.setAttribute("aria-label", "Edit favorite");
+      editBtn.innerHTML = ICONS.edit;
       editBtn.addEventListener("click", () => openBookmarkModal(widget.id, bm.id));
 
       const delBtn = document.createElement("button");
       delBtn.className = "icon-btn tiny";
       delBtn.title = "Delete favorite";
-      delBtn.textContent = "✕";
+      delBtn.setAttribute("aria-label", "Delete favorite");
+      delBtn.innerHTML = ICONS.close;
       delBtn.addEventListener("click", () => {
         widget.config.items = widget.config.items.filter((x) => x.id !== bm.id);
         saveState();
@@ -1363,8 +1412,8 @@
         a.target = "_blank";
         a.rel = "noopener noreferrer";
         a.innerHTML = `
-          <span class="news-title">${escapeHtml(art.title)}</span>
-          <span class="news-meta">${escapeHtml(art.source || "News")}${art.date ? " · " + escapeHtml(art.date) : ""}</span>
+          <span class="news-title">${escapeHtml(decodeHtmlEntities(art.title))}</span>
+          <span class="news-meta">${escapeHtml(decodeHtmlEntities(art.source || "News"))}${art.date ? " · " + escapeHtml(art.date) : ""}</span>
         `;
         listEl.appendChild(a);
       });
@@ -1928,6 +1977,15 @@
       `;
     }
 
+    const currentColor = w.color || "auto";
+    const colorSwatchesHtml = WIDGET_COLORS.map(
+      (c) => `
+        <button type="button" class="card-color-swatch ${currentColor === c.id ? "active" : ""}" data-color="${c.id}">
+          <span class="card-color-dot" style="background:${c.dot}"></span>
+          <span>${c.name}</span>
+        </button>`
+    ).join("");
+
     openModal(
       "Widget Settings",
       `
@@ -1938,6 +1996,10 @@
         <div class="form-group">
           <label for="ws-icon">Icon (Emoji or Symbol)</label>
           <input id="ws-icon" class="form-control" value="${escapeHtml(w.icon || "✦")}" />
+        </div>
+        <div class="form-group">
+          <label>Card Shade / Color</label>
+          <div class="card-color-swatches">${colorSwatchesHtml}</div>
         </div>
         ${extraHtml}
       `,
@@ -1960,6 +2022,10 @@
           onClick: async () => {
             w.title = $("#ws-title").value.trim() || w.title;
             w.icon = $("#ws-icon").value.trim() || "✦";
+            const activeSwatch = document.querySelector(".card-color-swatch.active");
+            if (activeSwatch) {
+              w.color = activeSwatch.dataset.color || "auto";
+            }
 
             if (w.type === "weather" || w.type === "sun") {
               const city = $("#ws-city").value.trim();
@@ -2030,6 +2096,13 @@
         },
       ]
     );
+
+    document.querySelectorAll(".card-color-swatch").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".card-color-swatch").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+      });
+    });
   }
 
   // ==========================================================================
@@ -2354,7 +2427,6 @@
         card.classList.toggle("collapsed", collapsed);
         const btn = card.querySelector(".collapse-btn");
         if (btn) {
-          btn.textContent = collapsed ? "▸" : "▾";
           btn.title = collapsed ? "Expand widget" : "Collapse widget";
           btn.setAttribute("aria-expanded", String(!collapsed));
         }
@@ -2376,6 +2448,30 @@
     $("#modal-close-btn").addEventListener("click", closeModal);
     $("#modal-backdrop").addEventListener("click", (e) => {
       if (e.target === $("#modal-backdrop")) closeModal();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !$("#modal-backdrop").classList.contains("hidden")) {
+        closeModal();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        $("#search-input").focus();
+        $("#search-input").select();
+        return;
+      }
+      if (
+        e.key === "/" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        $("#modal-backdrop").classList.contains("hidden") &&
+        !/^(INPUT|TEXTAREA|SELECT)$/i.test(document.activeElement?.tagName || "")
+      ) {
+        e.preventDefault();
+        $("#search-input").focus();
+      }
     });
 
     // Search & Filter Bar
@@ -2409,6 +2505,8 @@
     $("#search-input").addEventListener("input", (e) => {
       const val = e.target.value;
       $("#search-clear").classList.toggle("hidden", !val);
+      const kbdHint = $("#search-kbd-hint");
+      if (kbdHint) kbdHint.classList.toggle("hidden", Boolean(val));
       if ($("#search-engine").value === "filter") {
         searchQuery = val;
         clearTimeout(filterDebounceTimer);
@@ -2420,6 +2518,8 @@
       clearTimeout(filterDebounceTimer);
       $("#search-input").value = "";
       $("#search-clear").classList.add("hidden");
+      const kbdHint = $("#search-kbd-hint");
+      if (kbdHint) kbdHint.classList.remove("hidden");
       if (searchQuery) {
         searchQuery = "";
         renderFilterableWidgets();
