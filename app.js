@@ -485,7 +485,7 @@
     actions.className = "widget-actions";
 
     const collapseBtn = document.createElement("button");
-    collapseBtn.className = "icon-btn tiny";
+    collapseBtn.className = "icon-btn tiny collapse-btn";
     collapseBtn.title = widget.collapsed ? "Expand widget" : "Collapse widget";
     collapseBtn.setAttribute("aria-expanded", String(!widget.collapsed));
     collapseBtn.textContent = widget.collapsed ? "▸" : "▾";

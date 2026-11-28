@@ -611,6 +611,14 @@ body {
   flex-shrink: 0;
 }
 
+.icon-btn.collapse-btn {
+  width: 34px;
+  height: 34px;
+  font-size: 1.7rem;
+  line-height: 1;
+  color: var(--text-secondary);
+}
+
 .edit-only {
   display: none;
 }
@@ -804,10 +812,11 @@ body.edit-mode .bm-drag-handle {
 }
 
 .weather-hourly-wrap {
-  margin-top: 10px;
+  margin-top: 14px;
+  padding-bottom: 4px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .weather-section-label {
@@ -822,7 +831,7 @@ body.edit-mode .bm-drag-handle {
   display: flex;
   gap: 7px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 12px;
   scrollbar-width: thin;
 }
 
