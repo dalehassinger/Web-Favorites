@@ -6,6 +6,11 @@ A lightweight, zero-build personal start page with adaptive glassmorphism UI, mu
 
 - **GitHub Pages URL:** `https://<your-github-username>.github.io/Web-Favorites/` *(replace `<your-github-username>` with your GitHub username after enabling GitHub Pages below)*
 
+### Using the Hosted Page (For Any User — No Setup Required)
+Anyone can open and use the GitHub-hosted StartPage directly as their personal start page without forking or hosting their own copy:
+- **Your data stays 100% private to you:** Everything you add (favorites, tabs, notes, stocks, news topics, and appearance settings) is saved only in **your own browser's `localStorage`**.
+- **Sync across your own devices:** Use **☁️ iCloud Sync** to save and load your own private `startpage-sync.json` file in your iCloud Drive (or any local folder). The site owner and other users cannot see your data.
+
 > **Privacy Note:** GitHub only hosts the generic app files (`index.html`, `styles.css`, `app.js`). Your personal favorites, notes, stocks, and settings are **never** stored on GitHub—`.gitignore` excludes `startpage-sync.json`, which stays private in your **iCloud Drive** and browser `localStorage`.
 
 ---
