@@ -605,6 +605,19 @@
       actions.appendChild(refreshBtn);
     }
 
+    if (widget.type === "embed" && widget.config.url) {
+      const openTabBtn = document.createElement("a");
+      openTabBtn.className = "icon-btn tiny";
+      openTabBtn.title = "Open in New Tab";
+      openTabBtn.setAttribute("aria-label", "Open in New Tab");
+      openTabBtn.href = sanitizeUrl(widget.config.url);
+      openTabBtn.target = "_blank";
+      openTabBtn.rel = "noopener noreferrer";
+      openTabBtn.textContent = "↗";
+      openTabBtn.style.textDecoration = "none";
+      actions.appendChild(openTabBtn);
+    }
+
     const cfgBtn = document.createElement("button");
     cfgBtn.className = "icon-btn tiny";
     cfgBtn.title = "Widget settings";
@@ -1456,8 +1469,27 @@
       container.innerHTML = `<div class="widget-status">No embed URL configured. Click ⋯ to set a URL.</div>`;
       return;
     }
+    const cleanUrl = sanitizeUrl(widget.config.url);
+    const isMixedContent = window.location.protocol === "https:" && /^http:\/\//i.test(cleanUrl);
+    if (isMixedContent) {
+      container.innerHTML = `
+        <div class="widget-status">
+          <code>http://</code> pages cannot be embedded inside an <code>https://</code> site (blocked by browser security).
+        </div>
+        <a class="pill-btn primary small" href="${escapeHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none; align-self:flex-start;">
+          ↗ Open in New Tab
+        </a>
+      `;
+      return;
+    }
     const height = Math.max(120, Math.min(1200, Number(widget.config.height) || 260));
-    container.innerHTML = `<iframe class="embed-frame" style="height:${height}px" src="${escapeHtml(sanitizeUrl(widget.config.url))}" loading="lazy" referrerpolicy="no-referrer"></iframe>`;
+    container.innerHTML = `
+      <iframe class="embed-frame" style="height:${height}px" src="${escapeHtml(cleanUrl)}" loading="lazy" referrerpolicy="no-referrer"></iframe>
+      <div class="form-hint" style="margin-top:6px;">
+        Blank on iPad? Self-signed certs or <code>X-Frame-Options</code> may block iframes —
+        <a href="${escapeHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Open in New Tab ↗</a>
+      </div>
+    `;
   }
 
   // ==========================================================================
