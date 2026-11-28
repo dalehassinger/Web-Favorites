@@ -339,6 +339,20 @@
     if (searchEngineSelect && s.searchEngine) {
       searchEngineSelect.value = s.searchEngine;
     }
+
+    applyMenuCollapsed();
+  }
+
+  function applyMenuCollapsed() {
+    const collapsed = Boolean(state.settings.menuCollapsed);
+    const topBar = $(".top-bar");
+    const btn = $("#toggle-menu-btn");
+    if (topBar) topBar.classList.toggle("menu-collapsed", collapsed);
+    if (btn) {
+      btn.setAttribute("aria-expanded", String(!collapsed));
+      btn.innerHTML = `<span aria-hidden="true">${collapsed ? "▾" : "▴"}</span>`;
+      btn.title = collapsed ? "Show search & controls" : "Hide search & controls";
+    }
   }
 
   function updateSyncIndicator() {
@@ -1872,6 +1886,11 @@
     $("#add-widget-btn").addEventListener("click", openAddWidgetModal);
     $("#icloud-sync-btn").addEventListener("click", openICloudSyncModal);
     $("#settings-btn").addEventListener("click", openSettingsModal);
+    $("#toggle-menu-btn").addEventListener("click", () => {
+      state.settings.menuCollapsed = !state.settings.menuCollapsed;
+      saveState();
+      applyMenuCollapsed();
+    });
     $("#modal-close-btn").addEventListener("click", closeModal);
     $("#modal-backdrop").addEventListener("click", (e) => {
       if (e.target === $("#modal-backdrop")) closeModal();

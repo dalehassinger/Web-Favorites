@@ -1229,6 +1229,17 @@ body.edit-mode .bm-drag-handle {
   }
 }
 
+.top-bar.menu-collapsed .top-bar-center,
+.top-bar.menu-collapsed .top-bar-right {
+  display: none;
+}
+
+.menu-toggle-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 1.15rem;
+}
+
 @media (max-width: 720px) {
   .app-shell {
     width: 100%;
