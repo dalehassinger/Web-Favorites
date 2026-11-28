@@ -55,6 +55,48 @@ html[data-theme="light"] {
   --overlay-dim: rgba(255, 255, 255, 0.12);
 }
 
+/* Grey theme tokens */
+html[data-theme="grey"] {
+  --bg-base: #3a3e45;
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+  --glass-bg: rgba(52, 56, 63, var(--glass-opacity));
+  --glass-bg-hover: rgba(72, 77, 86, calc(var(--glass-opacity) + 0.14));
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-highlight: rgba(255, 255, 255, 0.08);
+  --input-bg: rgba(39, 42, 48, 0.58);
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.32);
+  --accent: #d4d4d8;
+  --accent-strong: #e4e4e7;
+  --accent-text: #18181b;
+  --positive: #4ade80;
+  --negative: #fb7185;
+  --warning: #fbbf24;
+  --overlay-dim: rgba(24, 24, 27, 0.22);
+}
+
+/* VMware VCF Operations Dark Mode tokens */
+html[data-theme="vcf-dark"] {
+  --bg-base: #13171d;
+  --text-primary: #eaedf0;
+  --text-secondary: #acbac3;
+  --text-muted: #7b8a97;
+  --glass-bg: rgba(27, 34, 42, var(--glass-opacity));
+  --glass-bg-hover: rgba(37, 47, 58, calc(var(--glass-opacity) + 0.14));
+  --glass-border: rgba(73, 175, 217, 0.24);
+  --glass-highlight: rgba(255, 255, 255, 0.06);
+  --input-bg: rgba(19, 23, 29, 0.72);
+  --shadow-card: 0 10px 32px rgba(0, 0, 0, 0.48);
+  --accent: #49afd9;
+  --accent-strong: #0091da;
+  --accent-text: #09131a;
+  --positive: #60b515;
+  --negative: #f54f47;
+  --warning: #f59e0b;
+  --overlay-dim: rgba(11, 15, 20, 0.32);
+}
+
 @media (prefers-color-scheme: light) {
   html[data-theme="auto"] {
     --bg-base: #e2e8f0;

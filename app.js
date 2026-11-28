@@ -29,6 +29,18 @@
       value:
         "radial-gradient(circle at 20% 20%, #93c5fd 0%, transparent 45%), radial-gradient(circle at 80% 70%, #c4b5fd 0%, transparent 45%), linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 100%)",
     },
+    {
+      id: "grey",
+      name: "Neutral Grey",
+      value:
+        "radial-gradient(circle at 20% 25%, #71717a 0%, transparent 45%), radial-gradient(circle at 80% 75%, #52525b 0%, transparent 50%), linear-gradient(135deg, #27272a 0%, #3f3f46 100%)",
+    },
+    {
+      id: "vcf",
+      name: "VCF Operations",
+      value:
+        "radial-gradient(circle at 18% 20%, rgba(0, 145, 218, 0.28) 0%, transparent 45%), radial-gradient(circle at 85% 75%, rgba(73, 175, 217, 0.18) 0%, transparent 48%), linear-gradient(145deg, #0d1117 0%, #161d26 55%, #1b242f 100%)",
+    },
   ];
 
   const DEFAULT_NEWS_TOPICS = [
@@ -938,6 +950,8 @@
       }));
       const isDark =
         state.settings.theme === "dark" ||
+        state.settings.theme === "grey" ||
+        state.settings.theme === "vcf-dark" ||
         (state.settings.theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
       const tvConfig = encodeURIComponent(
         JSON.stringify({
@@ -1689,6 +1703,8 @@
             <option value="auto" ${s.theme === "auto" ? "selected" : ""}>Auto (Follow System Light/Dark)</option>
             <option value="dark" ${s.theme === "dark" ? "selected" : ""}>Dark Glass</option>
             <option value="light" ${s.theme === "light" ? "selected" : ""}>Light Glass</option>
+            <option value="grey" ${s.theme === "grey" ? "selected" : ""}>Grey Glass</option>
+            <option value="vcf-dark" ${s.theme === "vcf-dark" ? "selected" : ""}>VMware VCF Operations Dark Mode</option>
           </select>
         </div>
         <div class="form-group">
@@ -1930,7 +1946,6 @@
         const doc = new DOMParser().parseFromString(String(reader.result), "text/html");
         const links = Array.from(doc.querySelectorAll("a[href]"))
           .filter((a) => /^https?:\/\//i.test(a.getAttribute("href")))
-          .slice(0, 120)
           .map((a) => ({
             id: uid("b"),
             name: a.textContent.trim() || getDomain(a.getAttribute("href")),
