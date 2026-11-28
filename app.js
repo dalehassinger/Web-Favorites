@@ -2059,6 +2059,25 @@
       renderGrid();
     };
 
+    const setAllWidgetsCollapsed = (collapsed) => {
+      const tab = getActiveTab();
+      tab.widgets.forEach((w) => {
+        w.collapsed = collapsed;
+      });
+      saveState();
+      document.querySelectorAll(".widget-card").forEach((card) => {
+        card.classList.toggle("collapsed", collapsed);
+        const btn = card.querySelector(".collapse-btn");
+        if (btn) {
+          btn.textContent = collapsed ? "▸" : "▾";
+          btn.title = collapsed ? "Expand widget" : "Collapse widget";
+          btn.setAttribute("aria-expanded", String(!collapsed));
+        }
+      });
+    };
+
+    $("#expand-all-btn").addEventListener("click", () => setAllWidgetsCollapsed(false));
+    $("#collapse-all-btn").addEventListener("click", () => setAllWidgetsCollapsed(true));
     $("#edit-mode-btn").addEventListener("click", () => toggleEdit());
     $("#done-edit-btn").addEventListener("click", () => toggleEdit(false));
     $("#add-widget-btn").addEventListener("click", openAddWidgetModal);
