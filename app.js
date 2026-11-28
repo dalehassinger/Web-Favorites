@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "startpage_state_v1";
+  const BACKUP_KEY = "startpage_backup_v1";
   const CACHE_KEY = "startpage_cache_v1";
 
   const WALLPAPER_PRESETS = [
@@ -225,6 +226,8 @@
   let fileHandle = null; // Optional File System Access handle for Chromium desktop
   let runtimeCache = loadCache();
   let clockTimer = null;
+  let filterDebounceTimer = null;
+  let lastStockCheckTs = 0;
 
   function loadState() {
     try {
@@ -328,12 +331,8 @@
     $("#brand-title").textContent = s.title || "StartPage";
 
     const wpLayer = $("#wallpaper-layer");
-    if (s.wallpaperType === "custom" && s.wallpaperCustom) {
-      wpLayer.style.backgroundImage = `url("${s.wallpaperCustom}")`;
-    } else {
-      const preset = WALLPAPER_PRESETS.find((p) => p.id === s.wallpaperPreset) || WALLPAPER_PRESETS[0];
-      wpLayer.style.backgroundImage = preset.value;
-    }
+    const preset = WALLPAPER_PRESETS.find((p) => p.id === s.wallpaperPreset) || WALLPAPER_PRESETS[0];
+    wpLayer.style.backgroundImage = preset.value;
 
     const searchEngineSelect = $("#search-engine");
     if (searchEngineSelect && s.searchEngine) {
@@ -351,7 +350,7 @@
     if (btn) {
       btn.setAttribute("aria-expanded", String(!collapsed));
       btn.innerHTML = `<span aria-hidden="true">${collapsed ? "▾" : "▴"}</span>`;
-      btn.title = collapsed ? "Show search & controls" : "Hide search & controls";
+      btn.title = collapsed ? "Show controls" : "Hide controls";
     }
   }
 
@@ -399,6 +398,24 @@
     document.documentElement.style.setProperty("--grid-columns", String(colCount));
     grid.innerHTML = "";
 
+    const spannedWidgets = [];
+    const columnWidgets = [];
+    tab.widgets.forEach((widget) => {
+      const span = widget.type === "embed" ? Math.max(1, Math.min(colCount, Number(widget.config.colSpan) || 1)) : 1;
+      if (span > 1) {
+        spannedWidgets.push({ widget, span });
+      } else {
+        columnWidgets.push(widget);
+      }
+    });
+
+    spannedWidgets.forEach(({ widget, span }) => {
+      const card = buildWidgetCard(widget, tab);
+      card.classList.add("embed-spanned");
+      card.style.gridColumn = `span ${span}`;
+      grid.appendChild(card);
+    });
+
     const columns = [];
     for (let c = 0; c < colCount; c++) {
       const colEl = document.createElement("div");
@@ -417,7 +434,7 @@
         e.preventDefault();
         colEl.classList.remove("drag-over");
         if (!editMode || !draggedWidgetId) return;
-        moveWidgetToColumn(draggedWidgetId, c);
+        moveWidgetToLocation(draggedWidgetId, c, null);
         draggedWidgetId = null;
       });
 
@@ -425,7 +442,7 @@
       grid.appendChild(colEl);
     }
 
-    tab.widgets.forEach((widget) => {
+    columnWidgets.forEach((widget) => {
       const targetCol = Math.min(Math.max(0, widget.column || 0), colCount - 1);
       const card = buildWidgetCard(widget, tab);
       columns[targetCol].appendChild(card);
@@ -443,30 +460,24 @@
     }
   }
 
-  function moveWidgetToColumn(widgetId, newCol) {
+  function moveWidgetToLocation(widgetId, newCol, targetWidgetId = null) {
     const tab = getActiveTab();
-    const w = tab.widgets.find((item) => item.id === widgetId);
-    if (!w) return;
-    w.column = newCol;
-    saveState();
-    renderGrid();
-  }
+    const fromIdx = tab.widgets.findIndex((item) => item.id === widgetId);
+    if (fromIdx === -1) return;
+    const [moved] = tab.widgets.splice(fromIdx, 1);
+    moved.column = newCol;
 
-  function moveWidgetOrder(widgetId, delta) {
-    const tab = getActiveTab();
-    const idx = tab.widgets.findIndex((w) => w.id === widgetId);
-    if (idx === -1) return;
-    const widget = tab.widgets[idx];
-    const sameColIndices = tab.widgets
-      .map((w, i) => ({ w, i }))
-      .filter((entry) => Math.min(entry.w.column || 0, (tab.columns || 3) - 1) === Math.min(widget.column || 0, (tab.columns || 3) - 1));
-    const pos = sameColIndices.findIndex((entry) => entry.w.id === widgetId);
-    const swapPos = pos + delta;
-    if (swapPos < 0 || swapPos >= sameColIndices.length) return;
-    const otherIdx = sameColIndices[swapPos].i;
-    const temp = tab.widgets[idx];
-    tab.widgets[idx] = tab.widgets[otherIdx];
-    tab.widgets[otherIdx] = temp;
+    if (targetWidgetId) {
+      const targetIdx = tab.widgets.findIndex((item) => item.id === targetWidgetId);
+      if (targetIdx !== -1) {
+        tab.widgets.splice(targetIdx, 0, moved);
+      } else {
+        tab.widgets.push(moved);
+      }
+    } else {
+      tab.widgets.push(moved);
+    }
+
     saveState();
     renderGrid();
   }
@@ -481,10 +492,37 @@
       if (!editMode || draggedBookmark) return;
       draggedWidgetId = widget.id;
       card.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", widget.id);
+      }
     });
     card.addEventListener("dragend", () => {
       card.classList.remove("dragging");
       draggedWidgetId = null;
+      document.querySelectorAll(".widget-insert-before, .drag-over").forEach((el) => {
+        el.classList.remove("widget-insert-before", "drag-over");
+      });
+    });
+
+    card.addEventListener("dragover", (e) => {
+      if (!editMode || !draggedWidgetId || draggedWidgetId === widget.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      card.classList.add("widget-insert-before");
+    });
+    card.addEventListener("dragleave", () => {
+      card.classList.remove("widget-insert-before");
+    });
+    card.addEventListener("drop", (e) => {
+      if (!editMode || !draggedWidgetId || draggedWidgetId === widget.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      card.classList.remove("widget-insert-before");
+      const targetCol = Math.min(Math.max(0, widget.column || 0), (tab.columns || 3) - 1);
+      const sourceId = draggedWidgetId;
+      draggedWidgetId = null;
+      moveWidgetToLocation(sourceId, targetCol, widget.id);
     });
 
     const header = document.createElement("div");
@@ -493,7 +531,7 @@
     const titleWrap = document.createElement("div");
     titleWrap.className = "widget-title-wrap";
     titleWrap.title = "Click to collapse or expand";
-    titleWrap.innerHTML = `<span class="widget-icon">${escapeHtml(widget.icon || "✦")}</span><h3 class="widget-title">${escapeHtml(widget.title)}</h3>`;
+    titleWrap.innerHTML = `<span class="widget-drag-grip edit-only" title="Drag widget to new location">⋮⋮</span><span class="widget-icon">${escapeHtml(widget.icon || "✦")}</span><h3 class="widget-title">${escapeHtml(widget.title)}</h3>`;
 
     const actions = document.createElement("div");
     actions.className = "widget-actions";
@@ -526,13 +564,14 @@
       actions.appendChild(addLinkBtn);
     }
 
-    if (widget.type === "weather" || widget.type === "stocks" || widget.type === "news") {
+    if (widget.type === "weather" || widget.type === "sun" || widget.type === "stocks" || widget.type === "news") {
       const refreshBtn = document.createElement("button");
       refreshBtn.className = "icon-btn tiny";
       refreshBtn.title = "Refresh";
       refreshBtn.textContent = "↻";
       refreshBtn.addEventListener("click", () => {
         delete runtimeCache[widget.id];
+        delete runtimeCache["sun_" + widget.id];
         if (widget.type === "stocks" && Array.isArray(widget.config.symbols)) {
           widget.config.symbols.forEach((s) => delete runtimeCache["quote_" + s.symbol]);
         }
@@ -541,28 +580,6 @@
       });
       actions.appendChild(refreshBtn);
     }
-
-    // Edit-mode move/configure/delete controls (touch-friendly for iPhone/iPad!)
-    const upBtn = document.createElement("button");
-    upBtn.className = "icon-btn tiny edit-only";
-    upBtn.title = "Move up";
-    upBtn.textContent = "↑";
-    upBtn.addEventListener("click", () => moveWidgetOrder(widget.id, -1));
-
-    const downBtn = document.createElement("button");
-    downBtn.className = "icon-btn tiny edit-only";
-    downBtn.title = "Move down";
-    downBtn.textContent = "↓";
-    downBtn.addEventListener("click", () => moveWidgetOrder(widget.id, 1));
-
-    const colBtn = document.createElement("button");
-    colBtn.className = "icon-btn tiny edit-only";
-    colBtn.title = "Move to next column";
-    colBtn.textContent = "⇄";
-    colBtn.addEventListener("click", () => {
-      const nextCol = ((widget.column || 0) + 1) % (tab.columns || 3);
-      moveWidgetToColumn(widget.id, nextCol);
-    });
 
     const cfgBtn = document.createElement("button");
     cfgBtn.className = "icon-btn tiny";
@@ -575,12 +592,13 @@
     delBtn.title = "Remove widget";
     delBtn.textContent = "✕";
     delBtn.addEventListener("click", () => {
+      if (!confirm(`Delete widget "${widget.title}"?`)) return;
       tab.widgets = tab.widgets.filter((w) => w.id !== widget.id);
       saveState();
       renderGrid();
     });
 
-    actions.append(upBtn, downBtn, colBtn, cfgBtn, delBtn);
+    actions.append(cfgBtn, delBtn);
     header.append(titleWrap, actions);
     card.appendChild(header);
 
@@ -594,6 +612,9 @@
         break;
       case "weather":
         renderWeatherWidget(widget, body);
+        break;
+      case "sun":
+        renderSunWidget(widget, body);
         break;
       case "stocks":
         renderStocksWidget(widget, body);
@@ -948,6 +969,116 @@
   }
 
   // ==========================================================================
+  // Widget: Sun (Sunrise, Sunset & Daylight via Open-Meteo)
+  // ==========================================================================
+  function renderSunWidget(widget, container) {
+    const cacheKey = "sun_" + widget.id;
+    const cached = runtimeCache[cacheKey];
+    const isFresh = cached && cached.data && cached.data.daily && Date.now() - cached.ts < 60 * 60 * 1000;
+
+    if (isFresh) {
+      drawSunData(container, cached.data);
+      return;
+    }
+
+    container.innerHTML = `<div class="widget-status">Loading sunrise &amp; sunset…</div>`;
+
+    const fetchSunByCoords = (lat, lon, cityLabel) => {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=sunrise,sunset,daylight_duration&timezone=auto&forecast_days=2`;
+      fetch(url)
+        .then((r) => r.json())
+        .then((data) => {
+          const payload = { ...data, cityLabel: cityLabel || "Local" };
+          runtimeCache[cacheKey] = { ts: Date.now(), data: payload };
+          saveCache();
+          if (document.body.contains(container)) {
+            drawSunData(container, payload);
+          }
+        })
+        .catch(() => {
+          if (document.body.contains(container)) {
+            container.innerHTML = `<div class="widget-status">Unable to fetch sun times. Check internet or set a city in ⋯ settings.</div>`;
+          }
+        });
+    };
+
+    if (widget.config.lat != null && widget.config.lon != null) {
+      fetchSunByCoords(widget.config.lat, widget.config.lon, widget.config.city);
+    } else if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          fetchSunByCoords(pos.coords.latitude.toFixed(4), pos.coords.longitude.toFixed(4), "Current Location");
+        },
+        () => {
+          fetchSunByCoords(40.7128, -74.006, "New York (Set city in ⋯)");
+        },
+        { timeout: 6000 }
+      );
+    } else {
+      fetchSunByCoords(40.7128, -74.006, "New York (Set city in ⋯)");
+    }
+  }
+
+  function drawSunData(container, data) {
+    const daily = data.daily || {};
+    const sunriseStr = daily.sunrise && daily.sunrise[0];
+    const sunsetStr = daily.sunset && daily.sunset[0];
+    const daylightSec = daily.daylight_duration && daily.daylight_duration[0];
+
+    if (!sunriseStr || !sunsetStr) {
+      container.innerHTML = `<div class="widget-status">Sun data unavailable.</div>`;
+      return;
+    }
+
+    const sunriseDt = new Date(sunriseStr);
+    const sunsetDt = new Date(sunsetStr);
+    const fmt = (dt) => dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+    const hrs = Math.floor((daylightSec || 0) / 3600);
+    const mins = Math.round(((daylightSec || 0) % 3600) / 60);
+    const daylightLabel = daylightSec ? `${hrs}h ${mins}m daylight` : "";
+
+    const nowMs = Date.now();
+    const totalMs = sunsetDt.getTime() - sunriseDt.getTime();
+    const elapsedMs = nowMs - sunriseDt.getTime();
+    const pct = totalMs > 0 ? Math.max(0, Math.min(100, (elapsedMs / totalMs) * 100)) : 0;
+
+    let statusText = "";
+    if (nowMs < sunriseDt.getTime()) {
+      const diffMin = Math.round((sunriseDt.getTime() - nowMs) / 60000);
+      statusText = `Sunrise in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
+    } else if (nowMs <= sunsetDt.getTime()) {
+      const diffMin = Math.round((sunsetDt.getTime() - nowMs) / 60000);
+      statusText = `Sunset in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
+    } else {
+      statusText = "After sunset";
+    }
+
+    container.innerHTML = `
+      <div class="sun-grid">
+        <div class="sun-card">
+          <span class="sun-label">🌅 Sunrise</span>
+          <strong class="sun-time">${escapeHtml(fmt(sunriseDt))}</strong>
+        </div>
+        <div class="sun-card">
+          <span class="sun-label">🌇 Sunset</span>
+          <strong class="sun-time">${escapeHtml(fmt(sunsetDt))}</strong>
+        </div>
+      </div>
+      <div class="sun-progress-wrap">
+        <div class="sun-progress-bar">
+          <div class="sun-progress-fill" style="width:${pct.toFixed(1)}%"></div>
+        </div>
+        <div class="sun-meta">
+          <span>${escapeHtml(daylightLabel)}</span>
+          <span>${escapeHtml(statusText)}</span>
+        </div>
+      </div>
+      <div class="form-hint">${escapeHtml(data.cityLabel || "Local")}</div>
+    `;
+  }
+
+  // ==========================================================================
   // Widget: Stocks & Custom Tickers (AVGO, etc.)
   // ==========================================================================
   function renderStocksWidget(widget, container) {
@@ -976,7 +1107,7 @@
           locale: "en",
         })
       );
-      container.innerHTML = `<iframe class="embed-frame" style="height: 290px;" src="https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js#${tvConfig}" loading="lazy"></iframe>
+      container.innerHTML = `<iframe class="embed-frame" style="height: 290px;" src="https://s.tradingview.com/embed-widget/market-overview/?locale=en#${tvConfig}" loading="lazy"></iframe>
         <div class="form-hint">Tip: Switch to "Glass Cards" mode in ⋯ settings for native translucent rows.</div>`;
       return;
     }
@@ -1106,27 +1237,38 @@
   // Widget: Custom News (Pick Topics + Custom RSS)
   // ==========================================================================
   function renderNewsWidget(widget, container) {
-    const topics = widget.config.topics && widget.config.topics.length ? widget.config.topics : ["AI & Tech"];
-    const activeTopic = topics.includes(widget.config.activeTopic) ? widget.config.activeTopic : topics[0];
+    const topics = Array.isArray(widget.config.topics) ? widget.config.topics : ["AI & Tech"];
+    const hasCustomRss = Boolean(widget.config.customRssUrl && widget.config.customRssUrl.trim());
 
-    const bar = document.createElement("div");
-    bar.className = "news-topics-bar";
-    topics.forEach((topic) => {
-      const chip = document.createElement("button");
-      chip.className = "topic-chip" + (topic === activeTopic ? " active" : "");
-      chip.textContent = topic;
-      chip.addEventListener("click", () => {
-        widget.config.activeTopic = topic;
-        saveState();
-        renderGrid();
+    if (topics.length === 0 && !hasCustomRss) {
+      container.innerHTML = `<div class="widget-status">Add topics or a Custom RSS Feed URL in ⋯ settings.</div>`;
+      return;
+    }
+
+    const activeTopic = topics.length
+      ? (topics.includes(widget.config.activeTopic) ? widget.config.activeTopic : topics[0])
+      : "";
+
+    if (topics.length > 0) {
+      const bar = document.createElement("div");
+      bar.className = "news-topics-bar";
+      topics.forEach((topic) => {
+        const chip = document.createElement("button");
+        chip.className = "topic-chip" + (topic === activeTopic ? " active" : "");
+        chip.textContent = topic;
+        chip.addEventListener("click", () => {
+          widget.config.activeTopic = topic;
+          saveState();
+          renderGrid();
+        });
+        bar.appendChild(chip);
       });
-      bar.appendChild(chip);
-    });
-    container.appendChild(bar);
+      container.appendChild(bar);
+    }
 
     const listEl = document.createElement("div");
     listEl.className = "news-list";
-    listEl.innerHTML = `<div class="widget-status">Loading ${escapeHtml(activeTopic)} headlines…</div>`;
+    listEl.innerHTML = `<div class="widget-status">Loading ${activeTopic ? escapeHtml(activeTopic) + " " : ""}headlines…</div>`;
     container.appendChild(listEl);
 
     fetchTopicNews(activeTopic, widget.config.customRssUrl, widget.config.maxItems || 7).then((articles) => {
@@ -1158,7 +1300,9 @@
   }
 
   async function fetchTopicNews(topic, customRssUrl, maxItems) {
-    const cacheKey = "news_" + topic + "_" + (customRssUrl || "");
+    const cleanRss = (customRssUrl || "").trim();
+    const count = Math.max(1, Math.min(10, Number(maxItems) || 7));
+    const cacheKey = "news_" + topic + "_" + cleanRss + "_" + count;
     const cached = runtimeCache[cacheKey];
     if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
       return cached.data;
@@ -1166,16 +1310,15 @@
 
     try {
       // 1. Custom RSS or Google News Topic RSS via rss2json
-      const rssUrl =
-        customRssUrl && customRssUrl.trim()
-          ? customRssUrl.trim()
-          : `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=en-US&gl=US&ceid=US:en`;
+      const rssUrl = cleanRss
+        ? cleanRss
+        : `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=en-US&gl=US&ceid=US:en`;
 
       const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`);
       if (res.ok) {
         const json = await res.json();
         if (json.status === "ok" && Array.isArray(json.items) && json.items.length > 0) {
-          const items = json.items.slice(0, maxItems).map((it) => ({
+          const items = json.items.slice(0, count).map((it) => ({
             title: it.title,
             url: it.link,
             source: it.author || json.feed?.title || topic,
@@ -1187,15 +1330,20 @@
         }
       }
     } catch (e) {
-      // Fall through to Hacker News Algolia fallback
+      // Fall through only for topic-based news
+    }
+
+    // Do not fall back to unrelated Hacker News stories when a custom RSS feed fails or topic is empty
+    if (cleanRss || !topic || !topic.trim()) {
+      return [];
     }
 
     try {
-      const hnRes = await fetch(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(topic)}&tags=story&hitsPerPage=${maxItems}`);
+      const hnRes = await fetch(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(topic)}&tags=story&hitsPerPage=${count}`);
       const hnJson = await hnRes.json();
       const items = (hnJson.hits || [])
         .filter((h) => h.title && (h.url || h.objectID))
-        .slice(0, maxItems)
+        .slice(0, count)
         .map((h) => ({
           title: h.title,
           url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
@@ -1253,7 +1401,7 @@
       container.innerHTML = `<div class="widget-status">No embed URL configured. Click ⋯ to set a URL.</div>`;
       return;
     }
-    const height = Math.max(120, Math.min(600, Number(widget.config.height) || 260));
+    const height = Math.max(120, Math.min(1200, Number(widget.config.height) || 260));
     container.innerHTML = `<iframe class="embed-frame" style="height:${height}px" src="${escapeHtml(sanitizeUrl(widget.config.url))}" loading="lazy" referrerpolicy="no-referrer"></iframe>`;
   }
 
@@ -1349,6 +1497,7 @@
     const types = [
       { type: "bookmarks", icon: "★", title: "Favorites Group", desc: "Save, edit & organize web links" },
       { type: "weather", icon: "🌤", title: "Local Weather", desc: "Forecast & current conditions" },
+      { type: "sun", icon: "🌅", title: "Sun (Sunrise & Sunset)", desc: "Sunrise, sunset & daylight hours" },
       { type: "stocks", icon: "📈", title: "Stocks & Crypto", desc: "Track AVGO, AAPL, BTC-USD & more" },
       { type: "news", icon: "📰", title: "Custom News", desc: "Pick your own news topics or RSS" },
       { type: "clock", icon: "🕒", title: "Clock & Date", desc: "Clean digital time & date card" },
@@ -1375,6 +1524,7 @@
         const defaults = {
           bookmarks: { title: "New Favorites", icon: "★", config: { openInNewTab: true, items: [] } },
           weather: { title: "Local Weather", icon: "🌤", config: { unit: "F", city: "", lat: null, lon: null } },
+          sun: { title: "Sun", icon: "🌅", config: { city: "", lat: null, lon: null } },
           stocks: {
             title: "Watchlist",
             icon: "📈",
@@ -1387,7 +1537,7 @@
           },
           clock: { title: "Clock", icon: "🕒", config: { use24h: false } },
           notes: { title: "Notes", icon: "📝", config: { text: "" } },
-          embed: { title: "Custom Widget", icon: "🧩", config: { url: "", height: 260 } },
+          embed: { title: "Custom Widget", icon: "🧩", config: { url: "", height: 260, colSpan: 1 } },
         };
         const d = defaults[type];
         const newWidget = {
@@ -1413,19 +1563,20 @@
     if (!w) return;
 
     let extraHtml = "";
-    if (w.type === "weather") {
+    if (w.type === "weather" || w.type === "sun") {
       extraHtml = `
         <div class="form-group">
           <label for="ws-city">City Name (leave blank for automatic GPS location)</label>
           <input id="ws-city" class="form-control" value="${escapeHtml(w.config.city || "")}" placeholder="e.g., Austin, TX" />
         </div>
+        ${w.type === "weather" ? `
         <div class="form-group">
           <label for="ws-unit">Temperature Unit</label>
           <select id="ws-unit" class="form-control">
             <option value="F" ${w.config.unit !== "C" ? "selected" : ""}>Fahrenheit (°F)</option>
             <option value="C" ${w.config.unit === "C" ? "selected" : ""}>Celsius (°C)</option>
           </select>
-        </div>
+        </div>` : ""}
       `;
     } else if (w.type === "stocks") {
       const textVal = (w.config.symbols || []).map((s) => `${s.symbol}${s.label ? " | " + s.label : ""}`).join("\n");
@@ -1465,6 +1616,11 @@
           <label for="ws-rss">Optional Custom RSS Feed URL</label>
           <input id="ws-rss" class="form-control" value="${escapeHtml(w.config.customRssUrl || "")}" placeholder="https://..." />
         </div>
+        <div class="form-group">
+          <label for="ws-news-count">Number of Articles (1–10)</label>
+          <input id="ws-news-count" type="number" class="form-control" value="${Math.min(10, Number(w.config.maxItems || 7))}" min="1" max="10" />
+          <span class="form-hint">Free RSS feeds return up to 10 recent items.</span>
+        </div>
       `;
     } else if (w.type === "embed") {
       extraHtml = `
@@ -1474,7 +1630,12 @@
         </div>
         <div class="form-group">
           <label for="ws-embed-height">Height (px)</label>
-          <input id="ws-embed-height" type="number" class="form-control" value="${Number(w.config.height || 260)}" min="120" max="600" />
+          <input id="ws-embed-height" type="number" class="form-control" value="${Number(w.config.height || 260)}" min="120" max="1200" />
+        </div>
+        <div class="form-group">
+          <label for="ws-embed-cols">Columns to Span (1–6)</label>
+          <input id="ws-embed-cols" type="number" class="form-control" value="${Number(w.config.colSpan || 1)}" min="1" max="6" />
+          <span class="form-hint">Values above 1 span across multiple columns at the top of the tab.</span>
         </div>
       `;
     } else if (w.type === "clock") {
@@ -1509,6 +1670,7 @@
           label: "Delete Widget",
           variant: "danger",
           onClick: () => {
+            if (!confirm(`Delete widget "${w.title}"?`)) return;
             tab.widgets = tab.widgets.filter((x) => x.id !== w.id);
             saveState();
             closeModal();
@@ -1523,9 +1685,11 @@
             w.title = $("#ws-title").value.trim() || w.title;
             w.icon = $("#ws-icon").value.trim() || "✦";
 
-            if (w.type === "weather") {
+            if (w.type === "weather" || w.type === "sun") {
               const city = $("#ws-city").value.trim();
-              w.config.unit = $("#ws-unit").value;
+              if (w.type === "weather") {
+                w.config.unit = $("#ws-unit").value;
+              }
               w.config.city = city;
               if (city) {
                 try {
@@ -1544,6 +1708,7 @@
                 w.config.lon = null;
               }
               delete runtimeCache[w.id];
+              delete runtimeCache["sun_" + w.id];
               saveCache();
             } else if (w.type === "stocks") {
               w.config.mode = $("#ws-stock-mode").value;
@@ -1555,12 +1720,18 @@
               });
             } else if (w.type === "news") {
               const topics = $("#ws-topics").value.split(",").map((t) => t.trim()).filter(Boolean);
-              w.config.topics = topics.length ? topics : ["AI & Tech"];
-              w.config.activeTopic = w.config.topics[0];
+              w.config.topics = topics;
+              w.config.activeTopic = topics[0] || "";
               w.config.customRssUrl = $("#ws-rss").value.trim();
+              w.config.maxItems = Math.max(1, Math.min(10, Number($("#ws-news-count").value) || 7));
+              Object.keys(runtimeCache).forEach((k) => {
+                if (k.startsWith("news_")) delete runtimeCache[k];
+              });
+              saveCache();
             } else if (w.type === "embed") {
               w.config.url = $("#ws-embed-url").value.trim();
-              w.config.height = Number($("#ws-embed-height").value) || 260;
+              w.config.height = Math.max(120, Math.min(1200, Number($("#ws-embed-height").value) || 260));
+              w.config.colSpan = Math.max(1, Math.min(6, Number($("#ws-embed-cols").value) || 1));
             } else if (w.type === "clock") {
               w.config.use24h = $("#ws-24h").checked;
             } else if (w.type === "bookmarks") {
@@ -1603,6 +1774,7 @@
           <button id="sync-save-btn" class="pill-btn primary">${canPickFolder ? "⬆ Save As / Pick iCloud Folder…" : "⬇ Download startpage-sync.json"}</button>
           ${canShareFile ? `<button id="sync-share-btn" class="pill-btn">📤 Share / Save to Files (iPhone, iPad, Safari)</button>` : ""}
           <button id="sync-load-btn" class="pill-btn">📂 Load from iCloud Drive (Files / Finder)</button>
+          ${localStorage.getItem(BACKUP_KEY) ? `<button id="sync-undo-btn" class="pill-btn">↩ Undo Last Sync Load</button>` : ""}
           <button id="sync-copy-btn" class="pill-btn">📋 Copy JSON to Clipboard</button>
           <button id="import-html-btn" class="pill-btn">📑 Import Browser Bookmarks (.html)</button>
         </div>
@@ -1620,6 +1792,25 @@
       $("#sync-share-btn").addEventListener("click", shareICloudJson);
     }
     $("#sync-load-btn").addEventListener("click", () => $("#icloud-file-input").click());
+    if ($("#sync-undo-btn")) {
+      $("#sync-undo-btn").addEventListener("click", () => {
+        try {
+          const backupRaw = localStorage.getItem(BACKUP_KEY);
+          if (!backupRaw) return;
+          const restored = JSON.parse(backupRaw);
+          if (!restored || !Array.isArray(restored.tabs)) return;
+          localStorage.removeItem(BACKUP_KEY);
+          state = restored;
+          saveState(false);
+          applyAppearance();
+          closeModal();
+          renderAll();
+          showToast("Restored previous StartPage state!");
+        } catch (err) {
+          showToast("Could not restore backup.");
+        }
+      });
+    }
     $("#sync-copy-btn").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(JSON.stringify(state, null, 2));
@@ -1631,10 +1822,13 @@
     $("#import-html-btn").addEventListener("click", () => $("#bookmarks-html-input").click());
   }
 
-  async function shareICloudJson() {
+  function markSynced() {
     state.lastSyncedAt = new Date().toISOString();
     saveState(false);
-    const jsonText = JSON.stringify(state, null, 2);
+  }
+
+  async function shareICloudJson() {
+    const jsonText = JSON.stringify({ ...state, lastSyncedAt: new Date().toISOString() }, null, 2);
     const file = new File([jsonText], "startpage-sync.json", { type: "application/json" });
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1642,6 +1836,7 @@
           files: [file],
           title: "StartPage Sync",
         });
+        markSynced();
         showToast("Shared startpage-sync.json!");
         closeModal();
         return;
@@ -1650,10 +1845,12 @@
       if (e.name === "AbortError") return;
     }
     showToast("File sharing is not supported in this browser; downloading instead.");
-    downloadJsonFallback(jsonText);
+    downloadJsonFallback();
   }
 
-  function downloadJsonFallback(jsonText) {
+  function downloadJsonFallback() {
+    markSynced();
+    const jsonText = JSON.stringify(state, null, 2);
     const blob = new Blob([jsonText], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1668,10 +1865,6 @@
   }
 
   async function saveToICloudJson() {
-    state.lastSyncedAt = new Date().toISOString();
-    saveState(false);
-    const jsonText = JSON.stringify(state, null, 2);
-
     // Use File System Access API if in a secure context (localhost/https)
     if (window.showSaveFilePicker && window.isSecureContext && window.location.protocol !== "file:") {
       try {
@@ -1680,9 +1873,13 @@
           types: [{ description: "JSON File", accept: { "application/json": [".json"] } }],
         });
         fileHandle = handle;
+        const syncTime = new Date().toISOString();
+        const jsonText = JSON.stringify({ ...state, lastSyncedAt: syncTime }, null, 2);
         const writable = await handle.createWritable();
         await writable.write(jsonText);
         await writable.close();
+        state.lastSyncedAt = syncTime;
+        saveState(false);
         showToast("Saved to selected iCloud Drive / local folder!");
         closeModal();
         return;
@@ -1691,7 +1888,7 @@
       }
     }
 
-    downloadJsonFallback(jsonText);
+    downloadJsonFallback();
   }
 
   // ==========================================================================
@@ -1730,15 +1927,8 @@
           <input id="set-blur" type="range" min="4" max="30" step="1" value="${s.glassBlur ?? 18}" />
         </div>
         <div class="form-group">
-          <label>Wallpaper Preset</label>
+          <label>Background Color Theme</label>
           <div class="wallpaper-presets">${swatches}</div>
-        </div>
-        <div class="form-group">
-          <label for="set-wp-url">Or Custom Wallpaper Image URL / Upload</label>
-          <div style="display:flex; gap:8px;">
-            <input id="set-wp-url" class="form-control" value="${escapeHtml(s.wallpaperType === "custom" ? s.wallpaperCustom : "")}" placeholder="https://..." />
-            <button type="button" id="set-wp-upload" class="pill-btn">Upload</button>
-          </div>
         </div>
         <div class="form-group">
           <label for="set-finnhub">Optional Finnhub API Key (for live AVGO stock card prices)</label>
@@ -1794,18 +1984,6 @@
         sw.classList.add("active");
       });
     });
-    $("#set-wp-url").addEventListener("change", (e) => {
-      const val = e.target.value.trim();
-      if (val) {
-        state.settings.wallpaperType = "custom";
-        state.settings.wallpaperCustom = val;
-      } else {
-        state.settings.wallpaperType = "preset";
-      }
-      saveState();
-      applyAppearance();
-    });
-    $("#set-wp-upload").addEventListener("click", () => $("#wallpaper-file-input").click());
     $("#set-finnhub").addEventListener("change", (e) => {
       state.settings.finnhubApiKey = e.target.value.trim();
       saveState();
@@ -1897,24 +2075,51 @@
     });
 
     // Search & Filter Bar
+    const renderFilterableWidgets = () => {
+      const tab = getActiveTab();
+      tab.widgets.forEach((w) => {
+        if (w.type !== "bookmarks" && w.type !== "news") return;
+        const body = document.querySelector(`.widget-card[data-widget-id="${w.id}"] .widget-body`);
+        if (!body) return;
+        body.innerHTML = "";
+        if (w.type === "bookmarks") {
+          renderBookmarksWidget(w, body);
+        } else if (w.type === "news") {
+          renderNewsWidget(w, body);
+        }
+      });
+    };
+
     $("#search-engine").addEventListener("change", (e) => {
       state.settings.searchEngine = e.target.value;
       saveState(false);
+      if (e.target.value === "filter") {
+        searchQuery = $("#search-input").value;
+        renderFilterableWidgets();
+      } else if (searchQuery) {
+        searchQuery = "";
+        renderFilterableWidgets();
+      }
     });
 
     $("#search-input").addEventListener("input", (e) => {
-      searchQuery = e.target.value;
-      $("#search-clear").classList.toggle("hidden", !searchQuery);
+      const val = e.target.value;
+      $("#search-clear").classList.toggle("hidden", !val);
       if ($("#search-engine").value === "filter") {
-        renderGrid();
+        searchQuery = val;
+        clearTimeout(filterDebounceTimer);
+        filterDebounceTimer = setTimeout(renderFilterableWidgets, 180);
       }
     });
 
     $("#search-clear").addEventListener("click", () => {
-      searchQuery = "";
+      clearTimeout(filterDebounceTimer);
       $("#search-input").value = "";
       $("#search-clear").classList.add("hidden");
-      renderGrid();
+      if (searchQuery) {
+        searchQuery = "";
+        renderFilterableWidgets();
+      }
     });
 
     $("#search-form").addEventListener("submit", (e) => {
@@ -1930,7 +2135,59 @@
       window.open((urls[engine] || urls.google) + encodeURIComponent(q), "_blank", "noopener,noreferrer");
     });
 
-    // iCloud JSON Import
+    // iCloud JSON Import with confirmation & 1-step backup
+    function openConfirmImportModal(imported) {
+      const localTs = state.updatedAt ? new Date(state.updatedAt).getTime() : 0;
+      const importTs = imported.updatedAt ? new Date(imported.updatedAt).getTime() : 0;
+      const localLabel = state.updatedAt ? new Date(state.updatedAt).toLocaleString() : "Unknown";
+      const importLabel = imported.updatedAt ? new Date(imported.updatedAt).toLocaleString() : "Unknown";
+
+      let comparisonNote = "Timestamps are identical.";
+      if (importTs > localTs) {
+        comparisonNote = "The <strong>file you are loading is newer</strong> than your current browser data.";
+      } else if (localTs > importTs) {
+        comparisonNote = "Warning: Your <strong>current browser data is newer</strong> than the file you are loading.";
+      }
+
+      openModal(
+        "Confirm Load from Sync File",
+        `
+          <p class="form-hint" style="margin:0;">${comparisonNote}</p>
+          <div class="form-group">
+            <label>Comparison</label>
+            <div class="form-hint">
+              Current browser: <strong>${escapeHtml(localLabel)}</strong> (${state.tabs.length} tabs)<br/>
+              Loaded file: <strong>${escapeHtml(importLabel)}</strong> (${imported.tabs.length} tabs)
+            </div>
+          </div>
+          <p class="form-hint" style="margin:0;">
+            Your current data will be saved as a 1-step backup in case you want to undo.
+          </p>
+        `,
+        [
+          { label: "Cancel", onClick: closeModal },
+          {
+            label: "Load & Replace",
+            variant: "primary",
+            onClick: () => {
+              try {
+                localStorage.setItem(BACKUP_KEY, JSON.stringify(state));
+              } catch (err) {
+                // Ignore backup storage errors
+              }
+              imported.lastSyncedAt = new Date().toISOString();
+              state = imported;
+              saveState(false);
+              applyAppearance();
+              closeModal();
+              renderAll();
+              showToast("Loaded sync file! (Undo available in ☁️ iCloud Sync)");
+            },
+          },
+        ]
+      );
+    }
+
     $("#icloud-file-input").addEventListener("change", (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -1941,13 +2198,7 @@
           if (!imported || !Array.isArray(imported.tabs) || imported.tabs.length === 0) {
             throw new Error("Invalid format");
           }
-          imported.lastSyncedAt = new Date().toISOString();
-          state = imported;
-          saveState(false);
-          applyAppearance();
-          closeModal();
-          renderAll();
-          showToast("Loaded dashboard from iCloud Drive JSON!");
+          openConfirmImportModal(imported);
         } catch (err) {
           showToast("Invalid StartPage JSON file.");
         }
@@ -1992,31 +2243,15 @@
       e.target.value = "";
     });
 
-    // Custom Wallpaper Upload
-    $("#wallpaper-file-input").addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        state.settings.wallpaperType = "custom";
-        state.settings.wallpaperCustom = String(reader.result);
-        saveState();
-        applyAppearance();
-        showToast("Custom wallpaper applied!");
-      };
-      reader.readAsDataURL(file);
-      e.target.value = "";
-    });
-
-    // Keep clock widgets ticking & auto-refresh expired stock widgets every 30s
+    // Keep clock widgets ticking (every 5s, updating time + date) & auto-refresh expired stock widgets (every 30s)
     if (clockTimer) clearInterval(clockTimer);
     clockTimer = setInterval(() => {
+      const now = new Date();
       document.querySelectorAll(".clock-display").forEach((el) => {
         const card = el.closest(".widget-card");
         if (!card) return;
         const w = getActiveTab().widgets.find((x) => x.id === card.dataset.widgetId);
         if (w) {
-          const now = new Date();
           const timeEl = el.querySelector(".clock-time");
           if (timeEl) {
             timeEl.textContent = now.toLocaleTimeString([], {
@@ -2025,26 +2260,65 @@
               hour12: !w.config.use24h,
             });
           }
+          const dateEl = el.querySelector(".clock-date");
+          if (dateEl) {
+            dateEl.textContent = now.toLocaleDateString([], {
+              weekday: "long",
+              month: "short",
+              day: "numeric",
+            });
+          }
         }
       });
 
       // Auto-refresh Stocks widgets when their configured interval (e.g. 15 or 30 min) elapses
-      getActiveTab()
-        .widgets.filter((w) => w.type === "stocks" && w.config.mode !== "tradingview")
-        .forEach((w) => {
-          const mins = w.config.refreshMinutes !== undefined ? Number(w.config.refreshMinutes) : 15;
-          if (mins <= 0 || !w.config.symbols || w.config.symbols.length === 0) return;
-          const firstSym = w.config.symbols[0].symbol;
-          const cached = runtimeCache["quote_" + firstSym];
-          if (!cached || Date.now() - cached.ts >= mins * 60 * 1000) {
-            const card = document.querySelector(`.widget-card[data-widget-id="${w.id}"] .widget-body`);
-            if (card) {
-              card.innerHTML = "";
-              renderStocksWidget(w, card);
+      if (Date.now() - lastStockCheckTs >= 30000) {
+        lastStockCheckTs = Date.now();
+        getActiveTab()
+          .widgets.filter((w) => w.type === "stocks" && w.config.mode !== "tradingview")
+          .forEach((w) => {
+            const mins = w.config.refreshMinutes !== undefined ? Number(w.config.refreshMinutes) : 15;
+            if (mins <= 0 || !w.config.symbols || w.config.symbols.length === 0) return;
+            const firstSym = w.config.symbols[0].symbol;
+            const cached = runtimeCache["quote_" + firstSym];
+            if (!cached || Date.now() - cached.ts >= mins * 60 * 1000) {
+              const card = document.querySelector(`.widget-card[data-widget-id="${w.id}"] .widget-body`);
+              if (card) {
+                card.innerHTML = "";
+                renderStocksWidget(w, card);
+              }
             }
+          });
+      }
+    }, 5000);
+
+    // Sync changes made in other open StartPage browser tabs
+    window.addEventListener("storage", (e) => {
+      if (e.key === CACHE_KEY && e.newValue) {
+        try {
+          runtimeCache = JSON.parse(e.newValue);
+        } catch (err) {
+          // Ignore malformed cache
+        }
+        return;
+      }
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const nextState = JSON.parse(e.newValue);
+          if (!nextState || !Array.isArray(nextState.tabs) || nextState.tabs.length === 0) return;
+          const currentTabId = state.activeTabId;
+          state = nextState;
+          if (state.tabs.some((t) => t.id === currentTabId)) {
+            state.activeTabId = currentTabId;
           }
-        });
-    }, 30000);
+          applyAppearance();
+          updateSyncIndicator();
+          renderAll();
+        } catch (err) {
+          // Ignore malformed state
+        }
+      }
+    });
   }
 
   // Boot

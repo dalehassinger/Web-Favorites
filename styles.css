@@ -566,6 +566,19 @@ body {
   transform: scale(0.98);
 }
 
+.widget-card.widget-insert-before {
+  border-top: 2px solid var(--accent);
+}
+
+.widget-drag-grip {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  letter-spacing: -1px;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
 .widget-card.collapsed {
   padding: 11px 15px;
   gap: 0;
@@ -867,6 +880,61 @@ body.edit-mode .bm-drag-handle {
   font-size: 0.68rem;
   color: var(--accent);
   min-height: 12px;
+}
+
+/* ==========================================================================
+   Sun Widget (Sunrise & Sunset)
+   ========================================================================== */
+.sun-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.sun-card {
+  background: var(--glass-highlight);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sun-label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.sun-time {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.sun-progress-wrap {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sun-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--glass-highlight);
+  overflow: hidden;
+}
+
+.sun-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.sun-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
 }
 
 /* ==========================================================================
@@ -1227,9 +1295,12 @@ body.edit-mode .bm-drag-handle {
   .dashboard-grid {
     grid-template-columns: repeat(min(var(--grid-columns), 2), minmax(0, 1fr));
   }
+
+  .widget-card.embed-spanned {
+    grid-column: 1 / -1 !important;
+  }
 }
 
-.top-bar.menu-collapsed .top-bar-center,
 .top-bar.menu-collapsed .top-bar-right {
   display: none;
 }
