@@ -60,21 +60,27 @@ git push -u origin main
 
 ## Syncing Across Devices via iCloud Drive
 
-All changes auto-save immediately in your browser's `localStorage`. To sync across Desktop, iPhone, and iPad:
+All changes auto-save immediately in your browser's `localStorage` (and sync live across multiple open StartPage browser tabs). To sync across Desktop, iPhone, and iPad:
 
 1. Click **☁️ iCloud Sync** in the top bar.
 2. Save `startpage-sync.json` to your **iCloud Drive** (on iPhone/iPad, tap **📤 Share / Save to Files → iCloud Drive**).
-3. On your other device, click **☁️ iCloud Sync → 📂 Load from iCloud Drive** and select `startpage-sync.json`.
+3. On your other device, click **☁️ iCloud Sync → 📂 Load from iCloud Drive** and select `startpage-sync.json` (shows a timestamp comparison before replacing, and keeps a 1-step **↩ Undo Last Sync Load** backup).
 
 ---
 
 ## Widgets & Features
 
-- **Multiple Favorites Groups**: Add multiple **Favorites Group** widgets, drag single favorites between groups (or reorder within a group), or use **Edit → Favorites Group** on iPhone/iPad. Supports automatic favicons and `.html` browser bookmark import.
-- **Local & Hourly Weather**: Uses browser geolocation (or a custom city in `⋯` settings) via Open-Meteo with °F/°C toggle, 3-day forecast, and a 12-hour scrollable hourly forecast.
+- **Multiple Favorites Groups**: Add multiple **Favorites Group** widgets, drag single favorites between groups (or reorder within a group), or use **Edit → Favorites Group** on iPhone/iPad. Supports automatic favicons and unlimited `.html` browser bookmark imports.
+- **Local & Hourly Weather**: Uses browser geolocation (or a custom city in `⋯` settings) via Open-Meteo with °F/°C toggle, 3-day forecast, and a timezone-accurate 12-hour scrollable hourly forecast.
+- **Sun (Sunrise & Sunset)**: Displays local or custom-city sunrise, sunset, total daylight hours, a live daylight progress bar, and a countdown to the next sunrise or sunset using Open-Meteo.
 - **Stocks & Crypto (`AVGO`, `AAPL`, `NVDA`, `BTC-USD`, etc.)**:
   - Automatically pulls live stock & crypto quotes with no API key required (with optional Finnhub key in **⚙ Settings** or **TradingView Embed** mode in `⋯` settings).
   - Configurable auto-refresh interval in `⋯` settings (**15 min**, **30 min**, **5 min**, **60 min**, or **Manual**).
-- **Custom News**: Pick your own topic chips (`AI & Tech`, `Semiconductors`, `Finance`, etc.) or add a custom RSS feed URL.
-- **Clock & Date**, **Quick Notes**, and **Custom Embed** widgets.
-- **Adaptive Glassmorphism UI**: Auto Light/Dark/System theme, adjustable card opacity & blur, and custom wallpapers.
+- **Custom News & RSS**: Pick your own topic chips (`AI & Tech`, `Semiconductors`, `Finance`, etc.) or leave topics blank and use a Custom RSS Feed URL, with configurable article count (**1–10**).
+- **Clock & Date** (live time + date updates), **Quick Notes**, and **Custom Embed** widgets (supports custom height `120–1200px` and spanning **`1–6` columns**).
+- **Collapsible Layout & Controls**:
+  - Collapse or expand individual widgets (`▾` / `▸` or click the widget title) — state is remembered and synced.
+  - **Open All Widgets** (`⊞`) and **Collapse All Widgets** (`⊟`) buttons in the top menu.
+  - Collapse/expand the top control buttons (`▴` / `▾`) while keeping the **Search / Filter** bar visible (great on iPhone).
+  - **Edit Mode (`✎`)**: Adjust columns per tab (`1–6`, non-destructive to existing widgets), drag widgets to reorder or move between columns, and confirm before deleting any widget.
+- **Adaptive Glassmorphism UI**: **Auto (System)**, **Dark Glass**, **Light Glass**, **Grey Glass**, and **VMware VCF Operations Dark Mode** themes, adjustable card opacity & blur, and curated color/gradient background themes.

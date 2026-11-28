@@ -72,7 +72,6 @@
         glassBlur: 18,
         wallpaperType: "preset",
         wallpaperPreset: "aurora",
-        wallpaperCustom: "",
         finnhubApiKey: "",
         searchEngine: "filter",
       },
@@ -229,6 +228,24 @@
   let filterDebounceTimer = null;
   let lastStockCheckTs = 0;
 
+  function normalizeState(s) {
+    if (!s.settings) s.settings = {};
+    let cleaned = false;
+    if ("wallpaperCustom" in s.settings) {
+      delete s.settings.wallpaperCustom;
+      cleaned = true;
+    }
+    if (s.settings.wallpaperType !== "preset") {
+      s.settings.wallpaperType = "preset";
+      cleaned = true;
+    }
+    if (!s.settings.wallpaperPreset) {
+      s.settings.wallpaperPreset = "aurora";
+      cleaned = true;
+    }
+    return cleaned;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -236,6 +253,13 @@
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.tabs) || parsed.tabs.length === 0) {
         return createDefaultState();
+      }
+      if (normalizeState(parsed)) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        } catch (e) {
+          // Ignore quota errors during cleanup
+        }
       }
       return parsed;
     } catch (e) {
@@ -900,6 +924,25 @@
     }
   }
 
+  function parseOpenMeteoEpochMs(isoStr, utcOffsetSeconds = 0) {
+    const [datePart, timePart = "00:00"] = String(isoStr).split("T");
+    const [y, m, d] = datePart.split("-").map(Number);
+    const [hh, mm] = timePart.split(":").map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0) - (Number(utcOffsetSeconds) || 0) * 1000;
+  }
+
+  function formatOpenMeteoTime(isoStr, includeMinutes = true) {
+    const [datePart, timePart = "00:00"] = String(isoStr).split("T");
+    const [y, m, d] = datePart.split("-").map(Number);
+    const [hh, mm] = timePart.split(":").map(Number);
+    const utcDt = new Date(Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0));
+    return utcDt.toLocaleTimeString([], {
+      timeZone: "UTC",
+      hour: "numeric",
+      ...(includeMinutes ? { minute: "2-digit" } : {}),
+    });
+  }
+
   function drawWeatherData(widget, container, data) {
     const cur = data.current || {};
     const daily = data.daily || {};
@@ -926,16 +969,16 @@
 
     let hourlyHtml = "";
     const hourly = data.hourly || {};
+    const utcOffsetSec = data.utc_offset_seconds || 0;
     if (hourly.time && hourly.time.length) {
       const nowMs = Date.now();
-      let startIdx = hourly.time.findIndex((t) => new Date(t).getTime() >= nowMs - 30 * 60 * 1000);
+      let startIdx = hourly.time.findIndex((t) => parseOpenMeteoEpochMs(t, utcOffsetSec) >= nowMs - 30 * 60 * 1000);
       if (startIdx < 0) startIdx = 0;
       const endIdx = Math.min(startIdx + 12, hourly.time.length);
       for (let i = startIdx; i < endIdx; i++) {
-        const dt = new Date(hourly.time[i]);
         const hourLabel = i === startIdx
           ? "Now"
-          : dt.toLocaleTimeString([], { hour: "numeric" });
+          : formatOpenMeteoTime(hourly.time[i], false);
         const [hEmoji] = weatherCodeInfo(hourly.weather_code[i]);
         const hTemp = Math.round(hourly.temperature_2m[i]);
         const pop = hourly.precipitation_probability ? hourly.precipitation_probability[i] : 0;
@@ -1019,8 +1062,38 @@
     }
   }
 
+  function computeSunStatus(daily, utcOffsetSeconds = 0, nowMs = Date.now()) {
+    const sunriseStr = daily.sunrise && daily.sunrise[0];
+    const sunsetStr = daily.sunset && daily.sunset[0];
+    const nextSunriseStr = daily.sunrise && daily.sunrise[1];
+    if (!sunriseStr || !sunsetStr) return { pct: 0, statusText: "" };
+
+    const sunriseMs = parseOpenMeteoEpochMs(sunriseStr, utcOffsetSeconds);
+    const sunsetMs = parseOpenMeteoEpochMs(sunsetStr, utcOffsetSeconds);
+    const totalMs = sunsetMs - sunriseMs;
+    const elapsedMs = nowMs - sunriseMs;
+    const pct = totalMs > 0 ? Math.max(0, Math.min(100, (elapsedMs / totalMs) * 100)) : 0;
+
+    let statusText = "";
+    if (nowMs < sunriseMs) {
+      const diffMin = Math.max(0, Math.round((sunriseMs - nowMs) / 60000));
+      statusText = `Sunrise in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
+    } else if (nowMs <= sunsetMs) {
+      const diffMin = Math.max(0, Math.round((sunsetMs - nowMs) / 60000));
+      statusText = `Sunset in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
+    } else if (nextSunriseStr) {
+      const nextSunriseMs = parseOpenMeteoEpochMs(nextSunriseStr, utcOffsetSeconds);
+      const diffMin = Math.max(0, Math.round((nextSunriseMs - nowMs) / 60000));
+      statusText = `Sunrise in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
+    } else {
+      statusText = "After sunset";
+    }
+    return { pct, statusText };
+  }
+
   function drawSunData(container, data) {
     const daily = data.daily || {};
+    const utcOffsetSec = data.utc_offset_seconds || 0;
     const sunriseStr = daily.sunrise && daily.sunrise[0];
     const sunsetStr = daily.sunset && daily.sunset[0];
     const daylightSec = daily.daylight_duration && daily.daylight_duration[0];
@@ -1030,39 +1103,21 @@
       return;
     }
 
-    const sunriseDt = new Date(sunriseStr);
-    const sunsetDt = new Date(sunsetStr);
-    const fmt = (dt) => dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
     const hrs = Math.floor((daylightSec || 0) / 3600);
     const mins = Math.round(((daylightSec || 0) % 3600) / 60);
     const daylightLabel = daylightSec ? `${hrs}h ${mins}m daylight` : "";
 
-    const nowMs = Date.now();
-    const totalMs = sunsetDt.getTime() - sunriseDt.getTime();
-    const elapsedMs = nowMs - sunriseDt.getTime();
-    const pct = totalMs > 0 ? Math.max(0, Math.min(100, (elapsedMs / totalMs) * 100)) : 0;
-
-    let statusText = "";
-    if (nowMs < sunriseDt.getTime()) {
-      const diffMin = Math.round((sunriseDt.getTime() - nowMs) / 60000);
-      statusText = `Sunrise in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
-    } else if (nowMs <= sunsetDt.getTime()) {
-      const diffMin = Math.round((sunsetDt.getTime() - nowMs) / 60000);
-      statusText = `Sunset in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
-    } else {
-      statusText = "After sunset";
-    }
+    const { pct, statusText } = computeSunStatus(daily, utcOffsetSec);
 
     container.innerHTML = `
       <div class="sun-grid">
         <div class="sun-card">
           <span class="sun-label">🌅 Sunrise</span>
-          <strong class="sun-time">${escapeHtml(fmt(sunriseDt))}</strong>
+          <strong class="sun-time">${escapeHtml(formatOpenMeteoTime(sunriseStr, true))}</strong>
         </div>
         <div class="sun-card">
           <span class="sun-label">🌇 Sunset</span>
-          <strong class="sun-time">${escapeHtml(fmt(sunsetDt))}</strong>
+          <strong class="sun-time">${escapeHtml(formatOpenMeteoTime(sunsetStr, true))}</strong>
         </div>
       </div>
       <div class="sun-progress-wrap">
@@ -1071,7 +1126,7 @@
         </div>
         <div class="sun-meta">
           <span>${escapeHtml(daylightLabel)}</span>
-          <span>${escapeHtml(statusText)}</span>
+          <span class="sun-status-text">${escapeHtml(statusText)}</span>
         </div>
       </div>
       <div class="form-hint">${escapeHtml(data.cityLabel || "Local")}</div>
@@ -2194,6 +2249,7 @@
               } catch (err) {
                 // Ignore backup storage errors
               }
+              normalizeState(imported);
               imported.lastSyncedAt = new Date().toISOString();
               state = imported;
               saveState(false);
@@ -2288,6 +2344,19 @@
             });
           }
         }
+      });
+
+      // Update Sun widget progress bar and countdown
+      document.querySelectorAll(".sun-progress-wrap").forEach((wrap) => {
+        const card = wrap.closest(".widget-card");
+        if (!card) return;
+        const cached = runtimeCache["sun_" + card.dataset.widgetId];
+        if (!cached || !cached.data || !cached.data.daily) return;
+        const { pct, statusText } = computeSunStatus(cached.data.daily, cached.data.utc_offset_seconds || 0, now.getTime());
+        const fill = wrap.querySelector(".sun-progress-fill");
+        const statusEl = wrap.querySelector(".sun-status-text");
+        if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+        if (statusEl) statusEl.textContent = statusText;
       });
 
       // Auto-refresh Stocks widgets when their configured interval (e.g. 15 or 30 min) elapses
