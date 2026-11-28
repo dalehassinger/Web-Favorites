@@ -588,7 +588,7 @@
       actions.appendChild(addLinkBtn);
     }
 
-    if (widget.type === "weather" || widget.type === "sun" || widget.type === "stocks" || widget.type === "news") {
+    if (widget.type === "weather" || widget.type === "sun" || widget.type === "stocks" || widget.type === "news" || widget.type === "urlstatus") {
       const refreshBtn = document.createElement("button");
       refreshBtn.className = "icon-btn tiny";
       refreshBtn.title = "Refresh";
@@ -596,6 +596,7 @@
       refreshBtn.addEventListener("click", () => {
         delete runtimeCache[widget.id];
         delete runtimeCache["sun_" + widget.id];
+        delete runtimeCache["urlstatus_" + widget.id];
         if (widget.type === "stocks" && Array.isArray(widget.config.symbols)) {
           widget.config.symbols.forEach((s) => delete runtimeCache["quote_" + s.symbol]);
         }
@@ -667,6 +668,9 @@
         break;
       case "embed":
         renderEmbedWidget(widget, body);
+        break;
+      case "urlstatus":
+        renderUrlStatusWidget(widget, body);
         break;
       default:
         body.innerHTML = `<div class="widget-status">Unknown widget type</div>`;
@@ -1493,6 +1497,161 @@
   }
 
   // ==========================================================================
+  // Widget: URL Status Monitor
+  // ==========================================================================
+  function isPrivateOrLocalHost(urlStr) {
+    try {
+      const host = new URL(urlStr).hostname.toLowerCase();
+      return (
+        host === "localhost" ||
+        host.endsWith(".local") ||
+        host.startsWith("127.") ||
+        host.startsWith("192.168.") ||
+        host.startsWith("10.") ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function checkSingleUrlStatus(rawUrl) {
+    const url = sanitizeUrl(rawUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+
+    try {
+      if (!isPrivateOrLocalHost(url)) {
+        try {
+          const proxyRes = await fetch(
+            `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`,
+            { signal: controller.signal }
+          );
+          if (proxyRes.ok) {
+            const json = await proxyRes.json();
+            const code = json?.status?.http_code;
+            if (typeof code === "number" && code > 0) {
+              clearTimeout(timer);
+              return { ok: code >= 200 && code < 400, code };
+            }
+          }
+        } catch (proxyErr) {
+          // Fall through to direct check
+        }
+      }
+
+      // Direct reachability check (for local/LAN URLs or proxy fallback)
+      await fetch(url, { mode: "no-cors", cache: "no-store", signal: controller.signal });
+      clearTimeout(timer);
+      return { ok: true, code: null };
+    } catch (err) {
+      clearTimeout(timer);
+      return { ok: false, code: null };
+    }
+  }
+
+  function renderUrlStatusWidget(widget, container) {
+    const urls = widget.config.urls || [];
+    if (urls.length === 0) {
+      container.innerHTML = `<div class="widget-status">No URLs added. Click ⋯ to add URLs to monitor.</div>`;
+      return;
+    }
+
+    const refreshMinutes = widget.config.refreshMinutes !== undefined ? Number(widget.config.refreshMinutes) : 5;
+    const cacheMs = refreshMinutes > 0 ? refreshMinutes * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const cacheKey = "urlstatus_" + widget.id;
+    const cached = runtimeCache[cacheKey];
+    const isFresh = cached && cached.results && Date.now() - cached.ts < cacheMs;
+
+    const list = document.createElement("div");
+    list.className = "url-status-list";
+    container.appendChild(list);
+
+    const footerEl = document.createElement("div");
+    footerEl.className = "form-hint";
+    footerEl.style.marginTop = "8px";
+    footerEl.textContent = refreshMinutes > 0 ? `Checks every ${refreshMinutes} min` : "Manual refresh";
+    container.appendChild(footerEl);
+
+    const applyRowResult = (row, result) => {
+      const badge = row.querySelector(".status-pill");
+      if (!badge) return;
+      badge.classList.remove("checking", "ok", "down");
+      if (result && result.ok) {
+        badge.classList.add("ok");
+        badge.textContent = result.code ? `● OK (${result.code})` : "● OK";
+      } else {
+        badge.classList.add("down");
+        badge.textContent = result && result.code ? `● Down (${result.code})` : "● Not Working";
+      }
+    };
+
+    const getHostWithPort = (u) => {
+      try {
+        return new URL(u).host.replace(/^www\./, "");
+      } catch (e) {
+        return u;
+      }
+    };
+
+    const rowMap = {};
+    urls.forEach((item) => {
+      const cleanUrl = sanitizeUrl(item.url);
+      const displayHost = getHostWithPort(cleanUrl);
+      const row = document.createElement("a");
+      row.className = "url-status-row";
+      row.href = cleanUrl;
+      row.target = "_blank";
+      row.rel = "noopener noreferrer";
+      row.innerHTML = `
+        <div class="url-status-info">
+          <div class="url-status-label">${escapeHtml(item.label || displayHost)}</div>
+          <div class="url-status-url">${escapeHtml(displayHost)}</div>
+        </div>
+        <span class="status-pill checking">Checking…</span>
+      `;
+      list.appendChild(row);
+      rowMap[cleanUrl] = row;
+
+      if (isFresh && cached.results[cleanUrl]) {
+        applyRowResult(row, cached.results[cleanUrl]);
+      }
+    });
+
+    if (isFresh) {
+      const timeStr = new Date(cached.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      footerEl.textContent =
+        refreshMinutes > 0
+          ? `Checked ${timeStr} · Every ${refreshMinutes} min`
+          : `Checked ${timeStr} · Manual`;
+      return;
+    }
+
+    const results = {};
+    Promise.all(
+      urls.map(async (item) => {
+        const cleanUrl = sanitizeUrl(item.url);
+        const res = await checkSingleUrlStatus(cleanUrl);
+        results[cleanUrl] = res;
+        if (document.body.contains(rowMap[cleanUrl])) {
+          applyRowResult(rowMap[cleanUrl], res);
+        }
+      })
+    ).then(() => {
+      const ts = Date.now();
+      runtimeCache[cacheKey] = { ts, results };
+      saveCache();
+      if (document.body.contains(footerEl)) {
+        const timeStr = new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        footerEl.textContent =
+          refreshMinutes > 0
+            ? `Checked ${timeStr} · Every ${refreshMinutes} min`
+            : `Checked ${timeStr} · Manual`;
+      }
+    });
+  }
+
+  // ==========================================================================
   // Modals: Generic Helper
   // ==========================================================================
   function openModal(title, bodyHtml, buttons) {
@@ -1590,6 +1749,7 @@
       { type: "clock", icon: "🕒", title: "Clock & Date", desc: "Clean digital time & date card" },
       { type: "notes", icon: "📝", title: "Quick Notes", desc: "Auto-saved personal scratchpad" },
       { type: "embed", icon: "🧩", title: "Custom Embed", desc: "Embed any widget or web URL" },
+      { type: "urlstatus", icon: "🟢", title: "URL Status", desc: "Monitor websites & show OK / Down" },
     ];
 
     const gridHtml = `<div class="widget-type-grid">${types
@@ -1625,6 +1785,14 @@
           clock: { title: "Clock", icon: "🕒", config: { use24h: false } },
           notes: { title: "Notes", icon: "📝", config: { text: "" } },
           embed: { title: "Custom Widget", icon: "🧩", config: { url: "", height: 260, colSpan: 1 } },
+          urlstatus: {
+            title: "URL Status",
+            icon: "🟢",
+            config: {
+              refreshMinutes: 5,
+              urls: [{ url: "https://www.google.com", label: "Google" }],
+            },
+          },
         };
         const d = defaults[type];
         const newWidget = {
@@ -1725,6 +1893,27 @@
           <span class="form-hint">Values above 1 span across multiple columns at the top of the tab.</span>
         </div>
       `;
+    } else if (w.type === "urlstatus") {
+      const urlsVal = (w.config.urls || []).map((u) => `${u.url}${u.label ? " | " + u.label : ""}`).join("\n");
+      const currentRefresh = w.config.refreshMinutes !== undefined ? Number(w.config.refreshMinutes) : 5;
+      extraHtml = `
+        <div class="form-group">
+          <label for="ws-url-refresh">Verification Interval</label>
+          <select id="ws-url-refresh" class="form-control">
+            <option value="1" ${currentRefresh === 1 ? "selected" : ""}>Every 1 minute</option>
+            <option value="5" ${currentRefresh === 5 ? "selected" : ""}>Every 5 minutes (Recommended)</option>
+            <option value="15" ${currentRefresh === 15 ? "selected" : ""}>Every 15 minutes</option>
+            <option value="30" ${currentRefresh === 30 ? "selected" : ""}>Every 30 minutes</option>
+            <option value="60" ${currentRefresh === 60 ? "selected" : ""}>Every 60 minutes</option>
+            <option value="0" ${currentRefresh === 0 ? "selected" : ""}>Manual only (click ↻)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="ws-urls">URLs to Monitor (one per line: URL | Label)</label>
+          <textarea id="ws-urls" class="notes-textarea" rows="5">${escapeHtml(urlsVal)}</textarea>
+          <span class="form-hint">Examples: <code>https://www.google.com | Google</code> or <code>https://192.168.100.50:9090 | Server</code></span>
+        </div>
+      `;
     } else if (w.type === "clock") {
       extraHtml = `
         <div class="form-group">
@@ -1819,6 +2008,15 @@
               w.config.url = $("#ws-embed-url").value.trim();
               w.config.height = Math.max(120, Math.min(1200, Number($("#ws-embed-height").value) || 260));
               w.config.colSpan = Math.max(1, Math.min(6, Number($("#ws-embed-cols").value) || 1));
+            } else if (w.type === "urlstatus") {
+              w.config.refreshMinutes = Number($("#ws-url-refresh").value);
+              const lines = $("#ws-urls").value.split("\n").map((l) => l.trim()).filter(Boolean);
+              w.config.urls = lines.map((line) => {
+                const [u, lbl] = line.split("|").map((p) => p.trim());
+                return { url: sanitizeUrl(u), label: lbl || "" };
+              });
+              delete runtimeCache["urlstatus_" + w.id];
+              saveCache();
             } else if (w.type === "clock") {
               w.config.use24h = $("#ws-24h").checked;
             } else if (w.type === "bookmarks") {
@@ -2391,7 +2589,7 @@
         if (statusEl) statusEl.textContent = statusText;
       });
 
-      // Auto-refresh Stocks widgets when their configured interval (e.g. 15 or 30 min) elapses
+      // Auto-refresh Stocks & URL Status widgets when their configured interval elapses
       if (Date.now() - lastStockCheckTs >= 30000) {
         lastStockCheckTs = Date.now();
         getActiveTab()
@@ -2406,6 +2604,21 @@
               if (card) {
                 card.innerHTML = "";
                 renderStocksWidget(w, card);
+              }
+            }
+          });
+
+        getActiveTab()
+          .widgets.filter((w) => w.type === "urlstatus")
+          .forEach((w) => {
+            const mins = w.config.refreshMinutes !== undefined ? Number(w.config.refreshMinutes) : 5;
+            if (mins <= 0 || !w.config.urls || w.config.urls.length === 0) return;
+            const cached = runtimeCache["urlstatus_" + w.id];
+            if (!cached || Date.now() - cached.ts >= mins * 60 * 1000) {
+              const card = document.querySelector(`.widget-card[data-widget-id="${w.id}"] .widget-body`);
+              if (card) {
+                card.innerHTML = "";
+                renderUrlStatusWidget(w, card);
               }
             }
           });
