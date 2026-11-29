@@ -2,6 +2,8 @@
 
 A lightweight, zero-build personal start page with adaptive glassmorphism UI, multi-column tabs, local + hourly weather, auto-refreshing stock/crypto tickers (including `AVGO`), custom topic news, and **iCloud Drive JSON Sync** across Mac, iPhone, and iPad.
 
+![StartPage dashboard in the dark Aurora glass theme, showing weather, stocks, news, clock, notes and favorites](docs/screenshots/dashboard-dark.jpg)
+
 ## Live Web Page
 
 - **Live StartPage (GitHub Pages):** https://dalehassinger.github.io/Web-Favorites/
@@ -13,6 +15,34 @@ Anyone is welcome to use https://dalehassinger.github.io/Web-Favorites/ (from ht
 - **Sync across your own devices:** Use **☁️ iCloud Sync** to save and load your own private `startpage-sync.json` file in your iCloud Drive (or any local folder). The site owner and other users cannot see your data.
 
 > **Privacy Note:** GitHub only hosts the generic app files (`index.html`, `styles.css`, `app.js`). Your personal favorites, notes, stocks, and settings are **never** stored on GitHub—`.gitignore` excludes `startpage-sync.json`, which stays private in your **iCloud Drive** and browser `localStorage`.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/dashboard-light.jpg" alt="StartPage in the Light Glass theme with the Nordic Mist background" /></td>
+    <td width="50%"><img src="docs/screenshots/theme-vcf-operations.jpg" alt="Tech &amp; Dev tab in the VMware VCF Operations dark theme" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Light Glass</strong> theme</td>
+    <td align="center"><strong>VMware VCF Operations</strong> dark theme on a second tab</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/edit-mode.jpg" alt="Edit mode with drag handles, column slider and rename or delete tab controls" /></td>
+    <td width="50%"><img src="docs/screenshots/add-widget.jpg" alt="Add Widget picker listing all widget types" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Edit mode</strong>: drag widgets, set columns, rename tabs</td>
+    <td align="center"><strong>Add Widget</strong> picker</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/mobile.jpg" alt="StartPage on an iPhone-sized screen" width="300" /><br/>
+  <strong>iPhone</strong> layout: single column with the search bar kept visible
+</p>
 
 ---
 
