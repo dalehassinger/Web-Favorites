@@ -242,6 +242,8 @@
   let draggedBookmark = null; // { widgetId, bookmarkId }
   let draggedTabId = null;
   let fileHandle = null; // Optional File System Access handle for Chromium desktop
+  let localServerInfo = null; // Populated when served by local server.py
+  let serverSyncTimer = null;
   let runtimeCache = loadCache();
   let clockTimer = null;
   let filterDebounceTimer = null;
@@ -362,6 +364,84 @@
     }
   }
 
+  function scheduleServerSync() {
+    if (!localServerInfo) return;
+    clearTimeout(serverSyncTimer);
+    serverSyncTimer = setTimeout(pushStateToLocalServer, 800);
+  }
+
+  async function pushStateToLocalServer() {
+    if (!localServerInfo) return;
+    try {
+      const syncTime = new Date().toISOString();
+      const payload = { ...state, lastSyncedAt: syncTime };
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        state.lastSyncedAt = syncTime;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {
+          // Ignore storage error
+        }
+        updateSyncIndicator();
+      }
+    } catch (e) {
+      // Ignore transient local server errors
+    }
+  }
+
+  async function detectLocalServer() {
+    if (window.location.protocol === "file:") return;
+    const host = window.location.hostname;
+    if (host !== "localhost" && host !== "127.0.0.1") return;
+    try {
+      const res = await fetch("/api/server-info", { cache: "no-store" });
+      if (!res.ok) return;
+      const info = await res.json();
+      if (!info || !info.ok) return;
+      localServerInfo = info;
+      if (info.sync_file && !state.settings.syncFilePath) {
+        state.settings.syncFilePath = info.sync_file;
+      }
+
+      const hasLocalData = Boolean(localStorage.getItem(STORAGE_KEY));
+      const syncRes = await fetch("/api/sync", { cache: "no-store" });
+      const syncJson = await syncRes.json().catch(() => null);
+      if (!syncRes.ok) {
+        showToast("Sync server read error: " + (syncJson?.error || syncRes.status));
+        return;
+      }
+      if (syncJson && syncJson.exists && syncJson.data && Array.isArray(syncJson.data.tabs) && syncJson.data.tabs.length > 0) {
+        const remoteTs = syncJson.data.updatedAt ? new Date(syncJson.data.updatedAt).getTime() : 0;
+        const localTs = state.updatedAt ? new Date(state.updatedAt).getTime() : 0;
+        if (!hasLocalData || remoteTs > localTs) {
+          if (hasLocalData) {
+            try {
+              localStorage.setItem(BACKUP_KEY, JSON.stringify(state));
+            } catch (e) {
+              // Ignore backup error
+            }
+          }
+          normalizeState(syncJson.data);
+          syncJson.data.lastSyncedAt = new Date().toISOString();
+          state = syncJson.data;
+          saveState(false);
+          applyAppearance();
+          renderAll();
+          showToast("Loaded favorites from iCloud Drive!");
+        }
+      } else if (hasLocalData) {
+        pushStateToLocalServer();
+      }
+    } catch (e) {
+      // Not running under server.py
+    }
+  }
+
   function saveState(markDirty = true) {
     if (markDirty) {
       state.updatedAt = new Date().toISOString();
@@ -372,6 +452,9 @@
       showToast("Warning: Could not save to browser storage.");
     }
     updateSyncIndicator();
+    if (markDirty) {
+      scheduleServerSync();
+    }
   }
 
   function getActiveTab() {
@@ -2293,6 +2376,7 @@
             applyAppearance();
             closeModal();
             renderAll();
+            pushStateToLocalServer();
             showToast("Loaded sync file! (Undo available in ☁️ iCloud Sync)");
           },
         },
@@ -2327,6 +2411,7 @@
           <div class="form-hint">
             Last local change: <strong>${escapeHtml(lastEdit)}</strong><br/>
             Last iCloud sync: <strong>${escapeHtml(lastSync)}</strong>
+            ${localServerInfo ? `<br/>Background Server: <strong>Auto-saving to ${escapeHtml(localServerInfo.sync_file)}</strong>` : ""}
             ${fileHandle ? `<br/>Linked file: <strong>${escapeHtml(fileHandle.name)}</strong> <button type="button" id="sync-unlink-btn" class="text-btn danger" style="padding:0 4px;">Unlink</button>` : ""}
           </div>
         </div>
@@ -2350,9 +2435,34 @@
       [{ label: "Close", onClick: closeModal }]
     );
 
-    $("#sync-path-input").addEventListener("change", (e) => {
-      state.settings.syncFilePath = e.target.value.trim();
+    $("#sync-path-input").addEventListener("change", async (e) => {
+      const nextPath = e.target.value.trim();
+      state.settings.syncFilePath = nextPath;
       saveState(false);
+      if (localServerInfo && nextPath) {
+        try {
+          const res = await fetch("/api/server-config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sync_file: nextPath }),
+          });
+          if (res.ok) {
+            const json = await res.json();
+            localServerInfo.sync_file = json.sync_file;
+            const syncRes = await fetch("/api/sync", { cache: "no-store" });
+            const syncJson = await syncRes.json().catch(() => null);
+            if (syncRes.ok && syncJson && syncJson.exists && syncJson.data && Array.isArray(syncJson.data.tabs)) {
+              openConfirmImportModal(syncJson.data);
+            } else if (!syncRes.ok) {
+              showToast("Sync server read error: " + (syncJson?.error || syncRes.status));
+            } else {
+              showToast("Updated sync path (no existing file there yet).");
+            }
+          }
+        } catch (err) {
+          // Ignore server config error
+        }
+      }
     });
     $("#sync-copy-path-btn").addEventListener("click", async () => {
       const val = $("#sync-path-input").value.trim();
@@ -2592,6 +2702,15 @@
           <label for="set-finnhub">Optional Finnhub API Key (for live AVGO stock card prices)</label>
           <input id="set-finnhub" class="form-control" value="${escapeHtml(s.finnhubApiKey || "")}" placeholder="Free key from finnhub.io (or use TradingView embed)" />
         </div>
+        ${localServerInfo ? `
+        <div class="form-group">
+          <label for="set-server-port">Local Background Server Port (1024–65535)</label>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="set-server-port" type="number" min="1024" max="65535" class="form-control" value="${Number(localServerInfo.port) || 8080}" />
+            <button type="button" id="apply-server-port-btn" class="pill-btn primary small">Apply &amp; Restart</button>
+          </div>
+          <span class="form-hint">Running on <code>http://127.0.0.1:${Number(localServerInfo.port) || 8080}</code> · Auto-saves to <code>${escapeHtml(localServerInfo.sync_file)}</code></span>
+        </div>` : ""}
       `,
       [
         {
@@ -2647,6 +2766,35 @@
       saveState();
       renderGrid();
     });
+    if ($("#apply-server-port-btn")) {
+      $("#apply-server-port-btn").addEventListener("click", async () => {
+        const portVal = Number($("#set-server-port").value);
+        if (!Number.isInteger(portVal) || portVal < 1024 || portVal > 65535) {
+          return showToast("Port must be between 1024 and 65535.");
+        }
+        try {
+          const res = await fetch("/api/server-config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ port: portVal }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.ok) {
+            return showToast(json.error || "Could not update port.");
+          }
+          if (!json.restarting) {
+            return showToast(`Server is already on port ${portVal}.`);
+          }
+          localServerInfo.port = portVal;
+          showToast(`Restarting server on port ${portVal}…`);
+          setTimeout(() => {
+            window.location.href = `http://127.0.0.1:${portVal}/`;
+          }, 1400);
+        } catch (err) {
+          showToast("Could not reach local server.");
+        }
+      });
+    }
   }
 
   // ==========================================================================
@@ -3019,6 +3167,7 @@
   updateSyncIndicator();
   initEvents();
   renderAll();
+  detectLocalServer();
   loadStoredFileHandle().then((handle) => {
     if (handle) fileHandle = handle;
   });

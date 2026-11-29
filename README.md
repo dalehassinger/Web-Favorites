@@ -84,7 +84,20 @@ git push -u origin main
 
 ## Quick Start (Local Only)
 
-- Open `index.html` directly in **Safari**, **Firefox**, or **Chrome** on Mac, or run a local server (`python3 -m http.server 8080` → `http://localhost:8080`) if you want the native folder picker when saving `startpage-sync.json`.
+- Open `index.html` directly in **Safari**, **Firefox**, or **Chrome** on Mac, or run a local server (`python3 server.py` → `http://127.0.0.1:8080`) for automatic iCloud Drive JSON sync in **Firefox, Safari, and Chrome**.
+
+### Run as a macOS Background Service (Auto-Start + Auto-Save to iCloud Drive)
+
+To run StartPage automatically in the background on macOS (with port control in **⚙ Settings** and automatic saving to `~/Library/Mobile Documents/com~apple~CloudDocs/Web-Favorites/startpage-sync.json`):
+
+```bash
+./manage-service.sh install    # Install & start LaunchAgent (auto-starts at login)
+./manage-service.sh status     # Check service status
+./manage-service.sh restart    # Restart service
+./manage-service.sh uninstall  # Stop & remove LaunchAgent
+```
+
+Once running, open `http://127.0.0.1:8080` (or change the port anytime in **⚙ Settings → Local Background Server Port**).
 
 ---
 
