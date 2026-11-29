@@ -58,6 +58,23 @@ status_service() {
   else
     echo "Service ${LABEL} is not loaded."
   fi
+
+  local lan_ip
+  lan_ip="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || "$PYTHON_BIN" -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect(("8.8.8.8",80)); print(s.getsockname()[0]); s.close()' 2>/dev/null || echo "unavailable")"
+  local port="8080"
+  local lan_access="True"
+  if [ -f "${APP_DIR}/server-config.json" ]; then
+    port="$("$PYTHON_BIN" -c "import json; d=json.load(open('${APP_DIR}/server-config.json')); print(d.get('port', 8080))" 2>/dev/null || echo "8080")"
+    lan_access="$("$PYTHON_BIN" -c "import json; d=json.load(open('${APP_DIR}/server-config.json')); print(d.get('lan_access', True))" 2>/dev/null || echo "True")"
+  fi
+
+  echo "Mac URL:    http://127.0.0.1:${port}"
+  if [ "$lan_access" = "True" ]; then
+    echo "LAN IP:     ${lan_ip}"
+    echo "iPhone/iPad: http://${lan_ip}:${port}"
+  else
+    echo "LAN Access: disabled (localhost only)"
+  fi
 }
 
 case "$cmd" in

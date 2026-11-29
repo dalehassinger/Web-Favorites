@@ -396,8 +396,7 @@
 
   async function detectLocalServer() {
     if (window.location.protocol === "file:") return;
-    const host = window.location.hostname;
-    if (host !== "localhost" && host !== "127.0.0.1") return;
+    if (!isPrivateOrLocalHost(window.location.href)) return;
     try {
       const res = await fetch("/api/server-info", { cache: "no-store" });
       if (!res.ok) return;
@@ -2709,7 +2708,12 @@
             <input id="set-server-port" type="number" min="1024" max="65535" class="form-control" value="${Number(localServerInfo.port) || 8080}" />
             <button type="button" id="apply-server-port-btn" class="pill-btn primary small">Apply &amp; Restart</button>
           </div>
-          <span class="form-hint">Running on <code>http://127.0.0.1:${Number(localServerInfo.port) || 8080}</code> · Auto-saves to <code>${escapeHtml(localServerInfo.sync_file)}</code></span>
+          <label style="margin-top:6px; font-weight:500;"><input id="set-server-lan" type="checkbox" ${localServerInfo.lan_access !== false ? "checked" : ""} /> Allow iPhone / iPad on same Wi‑Fi (LAN access)</label>
+          <span class="form-hint">
+            Mac: <code>http://127.0.0.1:${Number(localServerInfo.port) || 8080}</code>
+            ${localServerInfo.lan_access !== false && localServerInfo.lan_ip ? ` · iPhone/iPad: <code>http://${escapeHtml(localServerInfo.lan_ip)}:${Number(localServerInfo.port) || 8080}</code>` : ""}
+            <br/>Auto-saves to <code>${escapeHtml(localServerInfo.sync_file)}</code>
+          </span>
         </div>` : ""}
       `,
       [
@@ -2769,6 +2773,7 @@
     if ($("#apply-server-port-btn")) {
       $("#apply-server-port-btn").addEventListener("click", async () => {
         const portVal = Number($("#set-server-port").value);
+        const lanAccess = $("#set-server-lan") ? $("#set-server-lan").checked : true;
         if (!Number.isInteger(portVal) || portVal < 1024 || portVal > 65535) {
           return showToast("Port must be between 1024 and 65535.");
         }
@@ -2776,19 +2781,21 @@
           const res = await fetch("/api/server-config", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ port: portVal }),
+            body: JSON.stringify({ port: portVal, lan_access: lanAccess }),
           });
           const json = await res.json();
           if (!res.ok || !json.ok) {
-            return showToast(json.error || "Could not update port.");
+            return showToast(json.error || "Could not update server settings.");
           }
           if (!json.restarting) {
-            return showToast(`Server is already on port ${portVal}.`);
+            return showToast(`Server settings unchanged (port ${portVal}).`);
           }
           localServerInfo.port = portVal;
+          localServerInfo.lan_access = lanAccess;
           showToast(`Restarting server on port ${portVal}…`);
+          const targetHost = window.location.hostname || "127.0.0.1";
           setTimeout(() => {
-            window.location.href = `http://127.0.0.1:${portVal}/`;
+            window.location.href = `http://${targetHost}:${portVal}/`;
           }, 1400);
         } catch (err) {
           showToast("Could not reach local server.");

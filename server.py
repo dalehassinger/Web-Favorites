@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -27,8 +28,19 @@ DEFAULT_SYNC_FILE = str(
 )
 
 
+def get_lan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return socket.gethostname()
+
+
 def load_config():
-    cfg = {"port": DEFAULT_PORT, "sync_file": DEFAULT_SYNC_FILE}
+    cfg = {"port": DEFAULT_PORT, "sync_file": DEFAULT_SYNC_FILE, "lan_access": True}
     if CONFIG_FILE.exists():
         try:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
@@ -36,6 +48,8 @@ def load_config():
                 cfg["port"] = data["port"]
             if isinstance(data.get("sync_file"), str) and data["sync_file"].strip():
                 cfg["sync_file"] = data["sync_file"].strip()
+            if isinstance(data.get("lan_access"), bool):
+                cfg["lan_access"] = data["lan_access"]
         except Exception:
             pass
     return cfg
@@ -80,6 +94,8 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                     "ok": True,
                     "port": cfg["port"],
                     "sync_file": cfg["sync_file"],
+                    "lan_access": cfg["lan_access"],
+                    "lan_ip": get_lan_ip(),
                     "pid": os.getpid(),
                 },
             )
@@ -128,6 +144,7 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                 body = self._read_json_body() or {}
                 cfg = load_config()
                 old_port = cfg["port"]
+                old_lan = cfg["lan_access"]
                 if "port" in body:
                     new_port = int(body["port"])
                     if not (1024 <= new_port <= 65535):
@@ -136,14 +153,17 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                     cfg["port"] = new_port
                 if "sync_file" in body and isinstance(body["sync_file"], str) and body["sync_file"].strip():
                     cfg["sync_file"] = body["sync_file"].strip()
+                if "lan_access" in body and isinstance(body["lan_access"], bool):
+                    cfg["lan_access"] = body["lan_access"]
                 save_config(cfg)
-                needs_restart = cfg["port"] != old_port
+                needs_restart = cfg["port"] != old_port or cfg["lan_access"] != old_lan
                 self._send_json(
                     200,
                     {
                         "ok": True,
                         "port": cfg["port"],
                         "sync_file": cfg["sync_file"],
+                        "lan_access": cfg["lan_access"],
                         "restarting": needs_restart,
                     },
                 )
@@ -171,8 +191,9 @@ def main():
     if not CONFIG_FILE.exists():
         save_config(cfg)
     port = int(os.environ.get("STARTPAGE_PORT", cfg["port"]))
-    server = ThreadingHTTPServer(("127.0.0.1", port), StartPageHandler)
-    print(f"StartPage server listening on http://127.0.0.1:{port}", flush=True)
+    bind_host = "0.0.0.0" if cfg["lan_access"] else "127.0.0.1"
+    server = ThreadingHTTPServer((bind_host, port), StartPageHandler)
+    print(f"StartPage server listening on http://{bind_host}:{port}", flush=True)
 
     def _shutdown(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
