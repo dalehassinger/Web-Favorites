@@ -2,7 +2,7 @@
 
 A lightweight, zero-build personal start page with adaptive glassmorphism UI, multi-column tabs, local + hourly weather, auto-refreshing stock/crypto tickers (including `AVGO`), custom topic news, and **iCloud Drive JSON Sync** across Mac, iPhone, and iPad.
 
-![StartPage dashboard in the dark Aurora glass theme, showing weather, stocks, news, clock, notes and favorites](docs/screenshots/dashboard-dark.jpg)
+![StartPage Main tab: two weather cards, sunrise and sunset, collapsed link groups, a reminder note and a 12-stock watchlist](docs/screenshots/dashboard-dark.jpg)
 
 ## Live Web Page
 
@@ -22,12 +22,12 @@ Anyone is welcome to use https://dalehassinger.github.io/Web-Favorites/ (from ht
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/dashboard-light.jpg" alt="StartPage in the Light Glass theme with the Nordic Mist background" /></td>
-    <td width="50%"><img src="docs/screenshots/theme-vcf-operations.jpg" alt="Tech &amp; Dev tab in the VMware VCF Operations dark theme" /></td>
+    <td width="50%"><img src="docs/screenshots/blogs-news.jpg" alt="Blogs | News tab with VMware community blog feeds and topic-based tech headlines" /></td>
+    <td width="50%"><img src="docs/screenshots/lab-status.jpg" alt="Lab tab with URL Status cards showing OK for ESX hosts, VCF management and a NAS" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>Light Glass</strong> theme</td>
-    <td align="center"><strong>VMware VCF Operations</strong> dark theme on a second tab</td>
+    <td align="center"><strong>Blogs | News</strong>: RSS blog feeds and topic headlines</td>
+    <td align="center"><strong>Lab</strong>: URL Status checks for homelab hosts</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/edit-mode.jpg" alt="Edit mode with drag handles, column slider and rename or delete tab controls" /></td>
