@@ -4,6 +4,9 @@
   const STORAGE_KEY = "startpage_state_v1";
   const BACKUP_KEY = "startpage_backup_v1";
   const CACHE_KEY = "startpage_cache_v1";
+  const SYNC_DB_NAME = "startpage_sync_db";
+  const SYNC_STORE_NAME = "handles";
+  const SYNC_HANDLE_KEY = "sync_file";
 
   const WALLPAPER_PRESETS = [
     {
@@ -88,6 +91,7 @@
         wallpaperPreset: "aurora",
         finnhubApiKey: "",
         searchEngine: "filter",
+        syncFilePath: "",
       },
       tabs: [
         {
@@ -236,6 +240,7 @@
   let searchQuery = "";
   let draggedWidgetId = null;
   let draggedBookmark = null; // { widgetId, bookmarkId }
+  let draggedTabId = null;
   let fileHandle = null; // Optional File System Access handle for Chromium desktop
   let runtimeCache = loadCache();
   let clockTimer = null;
@@ -257,7 +262,67 @@
       s.settings.wallpaperPreset = "aurora";
       cleaned = true;
     }
+    if (typeof s.settings.syncFilePath !== "string") {
+      s.settings.syncFilePath = "";
+      cleaned = true;
+    }
     return cleaned;
+  }
+
+  function openSyncDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error("IndexedDB unavailable"));
+      const req = indexedDB.open(SYNC_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(SYNC_STORE_NAME)) {
+          req.result.createObjectStore(SYNC_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveStoredFileHandle(handle) {
+    try {
+      const db = await openSyncDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(SYNC_STORE_NAME, "readwrite");
+        tx.objectStore(SYNC_STORE_NAME).put(handle, SYNC_HANDLE_KEY);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (e) {
+      // Ignore IndexedDB errors
+    }
+  }
+
+  async function loadStoredFileHandle() {
+    try {
+      const db = await openSyncDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(SYNC_STORE_NAME, "readonly");
+        const req = tx.objectStore(SYNC_STORE_NAME).get(SYNC_HANDLE_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function clearStoredFileHandle() {
+    try {
+      const db = await openSyncDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(SYNC_STORE_NAME, "readwrite");
+        tx.objectStore(SYNC_STORE_NAME).delete(SYNC_HANDLE_KEY);
+        tx.oncomplete = resolve;
+        tx.onerror = resolve;
+      });
+    } catch (e) {
+      // Ignore IndexedDB errors
+    }
   }
 
   function loadState() {
@@ -425,6 +490,7 @@
     const list = $("#tabs-list");
     list.innerHTML = "";
     const activeTab = getActiveTab();
+    const activeIdx = state.tabs.findIndex((t) => t.id === activeTab.id);
 
     state.tabs.forEach((tab) => {
       const btn = document.createElement("button");
@@ -432,11 +498,56 @@
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", tab.id === activeTab.id ? "true" : "false");
       btn.textContent = tab.name;
+      btn.draggable = state.tabs.length > 1;
+      btn.title = state.tabs.length > 1 ? "Click to switch · Drag to reorder" : tab.name;
+
       btn.addEventListener("click", () => {
         state.activeTabId = tab.id;
         saveState(false);
         renderAll();
       });
+
+      btn.addEventListener("dragstart", (e) => {
+        draggedTabId = tab.id;
+        btn.classList.add("tab-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", tab.id);
+        }
+      });
+
+      btn.addEventListener("dragend", () => {
+        draggedTabId = null;
+        btn.classList.remove("tab-dragging");
+        document.querySelectorAll(".tab-drop-target").forEach((el) => el.classList.remove("tab-drop-target"));
+      });
+
+      btn.addEventListener("dragover", (e) => {
+        if (!draggedTabId || draggedTabId === tab.id) return;
+        e.preventDefault();
+        btn.classList.add("tab-drop-target");
+      });
+
+      btn.addEventListener("dragleave", () => {
+        btn.classList.remove("tab-drop-target");
+      });
+
+      btn.addEventListener("drop", (e) => {
+        if (!draggedTabId || draggedTabId === tab.id) return;
+        e.preventDefault();
+        btn.classList.remove("tab-drop-target");
+        const fromIdx = state.tabs.findIndex((t) => t.id === draggedTabId);
+        const origTargetIdx = state.tabs.findIndex((t) => t.id === tab.id);
+        draggedTabId = null;
+        if (fromIdx === -1 || origTargetIdx === -1) return;
+        const [moved] = state.tabs.splice(fromIdx, 1);
+        const newTargetIdx = state.tabs.findIndex((t) => t.id === tab.id);
+        const insertIdx = fromIdx < origTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+        state.tabs.splice(insertIdx, 0, moved);
+        saveState();
+        renderTabs();
+      });
+
       list.appendChild(btn);
     });
 
@@ -444,6 +555,10 @@
     $("#tab-columns-range").value = String(activeTab.columns || 3);
     $("#tab-columns-value").textContent = String(activeTab.columns || 3);
     $("#delete-tab-btn").disabled = state.tabs.length <= 1;
+    const moveLeftBtn = $("#move-tab-left-btn");
+    const moveRightBtn = $("#move-tab-right-btn");
+    if (moveLeftBtn) moveLeftBtn.disabled = activeIdx <= 0;
+    if (moveRightBtn) moveRightBtn.disabled = activeIdx === -1 || activeIdx >= state.tabs.length - 1;
   }
 
   function renderGrid() {
@@ -1986,6 +2101,10 @@
         </button>`
     ).join("");
 
+    const tabOptionsHtml = state.tabs
+      .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === tab.id ? "selected" : ""}>${escapeHtml(t.name)}</option>`)
+      .join("");
+
     openModal(
       "Widget Settings",
       `
@@ -1997,6 +2116,11 @@
           <label for="ws-icon">Icon (Emoji or Symbol)</label>
           <input id="ws-icon" class="form-control" value="${escapeHtml(w.icon || "✦")}" />
         </div>
+        ${state.tabs.length > 1 ? `
+        <div class="form-group">
+          <label for="ws-target-tab">Page / Tab</label>
+          <select id="ws-target-tab" class="form-control">${tabOptionsHtml}</select>
+        </div>` : ""}
         <div class="form-group">
           <label>Card Shade / Color</label>
           <div class="card-color-swatches">${colorSwatchesHtml}</div>
@@ -2089,9 +2213,24 @@
               w.config.openInNewTab = $("#ws-newtab").checked;
             }
 
+            const targetTabId = $("#ws-target-tab") ? $("#ws-target-tab").value : tab.id;
+            let movedToTabName = "";
+            if (targetTabId !== tab.id) {
+              const targetTab = state.tabs.find((t) => t.id === targetTabId);
+              if (targetTab) {
+                tab.widgets = tab.widgets.filter((x) => x.id !== w.id);
+                w.column = Math.min(Math.max(0, w.column || 0), Math.max(0, (targetTab.columns || 3) - 1));
+                targetTab.widgets.push(w);
+                movedToTabName = targetTab.name;
+              }
+            }
+
             saveState();
             closeModal();
             renderGrid();
+            if (movedToTabName) {
+              showToast(`Moved "${w.title}" to "${movedToTabName}"`);
+            }
           },
         },
       ]
@@ -2108,12 +2247,66 @@
   // ==========================================================================
   // iCloud Drive JSON Sync Modal
   // ==========================================================================
+  function openConfirmImportModal(imported) {
+    const localTs = state.updatedAt ? new Date(state.updatedAt).getTime() : 0;
+    const importTs = imported.updatedAt ? new Date(imported.updatedAt).getTime() : 0;
+    const localLabel = state.updatedAt ? new Date(state.updatedAt).toLocaleString() : "Unknown";
+    const importLabel = imported.updatedAt ? new Date(imported.updatedAt).toLocaleString() : "Unknown";
+
+    let comparisonNote = "Timestamps are identical.";
+    if (importTs > localTs) {
+      comparisonNote = "The <strong>file you are loading is newer</strong> than your current browser data.";
+    } else if (localTs > importTs) {
+      comparisonNote = "Warning: Your <strong>current browser data is newer</strong> than the file you are loading.";
+    }
+
+    openModal(
+      "Confirm Load from Sync File",
+      `
+        <p class="form-hint" style="margin:0;">${comparisonNote}</p>
+        <div class="form-group">
+          <label>Comparison</label>
+          <div class="form-hint">
+            Current browser: <strong>${escapeHtml(localLabel)}</strong> (${state.tabs.length} tabs)<br/>
+            Loaded file: <strong>${escapeHtml(importLabel)}</strong> (${imported.tabs.length} tabs)
+          </div>
+        </div>
+        <p class="form-hint" style="margin:0;">
+          Your current data will be saved as a 1-step backup in case you want to undo.
+        </p>
+      `,
+      [
+        { label: "Cancel", onClick: closeModal },
+        {
+          label: "Load & Replace",
+          variant: "primary",
+          onClick: () => {
+            try {
+              localStorage.setItem(BACKUP_KEY, JSON.stringify(state));
+            } catch (err) {
+              // Ignore backup storage errors
+            }
+            normalizeState(imported);
+            imported.lastSyncedAt = new Date().toISOString();
+            state = imported;
+            saveState(false);
+            applyAppearance();
+            closeModal();
+            renderAll();
+            showToast("Loaded sync file! (Undo available in ☁️ iCloud Sync)");
+          },
+        },
+      ]
+    );
+  }
+
   function openICloudSyncModal() {
     const lastEdit = state.updatedAt ? new Date(state.updatedAt).toLocaleString() : "—";
     const lastSync = state.lastSyncedAt ? new Date(state.lastSyncedAt).toLocaleString() : "Never";
     const isFileProtocol = window.location.protocol === "file:";
     const canPickFolder = Boolean(window.showSaveFilePicker && window.isSecureContext && !isFileProtocol);
     const canShareFile = Boolean(navigator.share && navigator.canShare);
+    const syncPath = state.settings.syncFilePath || "";
 
     openModal(
       "☁️ iCloud Drive JSON Sync",
@@ -2122,14 +2315,26 @@
           Keep your StartPage identical across <strong>Mac, iPhone, and iPad</strong> using your iCloud Drive folder:
         </p>
         <div class="form-group">
+          <label for="sync-path-input">Sync File Path Reference (for Finder ⌘⇧G)</label>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="sync-path-input" class="form-control" value="${escapeHtml(syncPath)}" placeholder="/Users/you/Library/Mobile Documents/com~apple~CloudDocs/Web-Favorites/startpage-sync.json" />
+            <button type="button" id="sync-copy-path-btn" class="pill-btn small">Copy</button>
+          </div>
+          <span class="form-hint">Browsers require picking the file once via Finder/Files for security. Paste this path into Finder's <strong>⌘⇧G</strong> Go-to-Folder prompt to jump straight there.</span>
+        </div>
+        <div class="form-group">
           <label>Status</label>
           <div class="form-hint">
             Last local change: <strong>${escapeHtml(lastEdit)}</strong><br/>
             Last iCloud sync: <strong>${escapeHtml(lastSync)}</strong>
+            ${fileHandle ? `<br/>Linked file: <strong>${escapeHtml(fileHandle.name)}</strong> <button type="button" id="sync-unlink-btn" class="text-btn danger" style="padding:0 4px;">Unlink</button>` : ""}
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:10px;">
-          <button id="sync-save-btn" class="pill-btn primary">${canPickFolder ? "⬆ Save As / Pick iCloud Folder…" : "⬇ Download startpage-sync.json"}</button>
+          ${canPickFolder && fileHandle ? `<button id="sync-quick-save-btn" class="pill-btn primary">⬆ Quick Save to ${escapeHtml(fileHandle.name)}</button>` : ""}
+          ${canPickFolder && fileHandle ? `<button id="sync-quick-load-btn" class="pill-btn">📂 Quick Load from ${escapeHtml(fileHandle.name)}</button>` : ""}
+          ${canPickFolder && !fileHandle ? `<button id="sync-link-btn" class="pill-btn primary">🔗 Link Existing Sync File (Remember Location)</button>` : ""}
+          <button id="sync-save-btn" class="pill-btn ${canPickFolder && fileHandle ? "" : !canPickFolder ? "primary" : ""}">${canPickFolder ? "⬆ Save As / Pick iCloud Folder…" : "⬇ Download startpage-sync.json"}</button>
           ${canShareFile ? `<button id="sync-share-btn" class="pill-btn">📤 Share / Save to Files (iPhone, iPad, Safari)</button>` : ""}
           <button id="sync-load-btn" class="pill-btn">📂 Load from iCloud Drive (Files / Finder)</button>
           ${localStorage.getItem(BACKUP_KEY) ? `<button id="sync-undo-btn" class="pill-btn">↩ Undo Last Sync Load</button>` : ""}
@@ -2138,13 +2343,44 @@
         </div>
         <p class="form-hint" style="margin:0;">
           ${isFileProtocol
-            ? `<strong>Why didn't a folder picker open?</strong> Browsers block folder pickers on <code>file://</code> pages and save downloads straight to your <strong>Downloads</strong> folder. To pick an iCloud Drive folder directly:<br/>• <strong>Safari / Firefox:</strong> Turn on <em>"Ask where to save each file"</em> in browser settings.<br/>• <strong>Chrome / Edge:</strong> Run via a local server (<code>python3 -m http.server 8080</code> → <code>http://localhost:8080</code>).<br/>• <strong>iPhone / iPad:</strong> Tap <em>Share / Save to Files → iCloud Drive</em>.`
-            : `<strong>Tip:</strong> Pick your <strong>iCloud Drive</strong> folder when saving, or on iPhone &amp; iPad tap <em>Share / Save to Files → iCloud Drive</em>.`}
+            ? `<strong>Why didn't a folder picker open?</strong> Browsers block folder pickers on <code>file://</code> pages and save downloads straight to your <strong>Downloads</strong> folder. To link an iCloud Drive file directly:<br/>• <strong>Chrome / Edge:</strong> Run via a local server (<code>python3 -m http.server 8080</code> → <code>http://localhost:8080</code>).<br/>• <strong>Safari / Firefox:</strong> Turn on <em>"Ask where to save each file"</em> in browser settings.<br/>• <strong>iPhone / iPad:</strong> Tap <em>Share / Save to Files → iCloud Drive</em>.`
+            : `<strong>Tip:</strong> Link your <code>startpage-sync.json</code> once in Chrome/Edge to enable 1-click Quick Save &amp; Quick Load, or on iPhone &amp; iPad tap <em>Share / Save to Files → iCloud Drive</em>.`}
         </p>
       `,
       [{ label: "Close", onClick: closeModal }]
     );
 
+    $("#sync-path-input").addEventListener("change", (e) => {
+      state.settings.syncFilePath = e.target.value.trim();
+      saveState(false);
+    });
+    $("#sync-copy-path-btn").addEventListener("click", async () => {
+      const val = $("#sync-path-input").value.trim();
+      if (!val) return showToast("Enter a sync file path first.");
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast("Copied path! Press ⌘⇧G in Finder picker to paste.");
+      } catch (e) {
+        showToast("Could not access clipboard.");
+      }
+    });
+    if ($("#sync-unlink-btn")) {
+      $("#sync-unlink-btn").addEventListener("click", async () => {
+        fileHandle = null;
+        await clearStoredFileHandle();
+        showToast("Unlinked sync file.");
+        openICloudSyncModal();
+      });
+    }
+    if ($("#sync-link-btn")) {
+      $("#sync-link-btn").addEventListener("click", linkSyncFile);
+    }
+    if ($("#sync-quick-save-btn")) {
+      $("#sync-quick-save-btn").addEventListener("click", quickSaveToLinkedFile);
+    }
+    if ($("#sync-quick-load-btn")) {
+      $("#sync-quick-load-btn").addEventListener("click", quickLoadFromLinkedFile);
+    }
     $("#sync-save-btn").addEventListener("click", saveToICloudJson);
     if ($("#sync-share-btn")) {
       $("#sync-share-btn").addEventListener("click", shareICloudJson);
@@ -2222,6 +2458,75 @@
     closeModal();
   }
 
+  async function writeToFileHandle(handle) {
+    const syncTime = new Date().toISOString();
+    const jsonText = JSON.stringify({ ...state, lastSyncedAt: syncTime }, null, 2);
+    const writable = await handle.createWritable();
+    await writable.write(jsonText);
+    await writable.close();
+    state.lastSyncedAt = syncTime;
+    saveState(false);
+  }
+
+  async function ensureHandlePermission(handle, mode = "readwrite") {
+    if (!handle || !handle.queryPermission) return true;
+    const opts = { mode };
+    if ((await handle.queryPermission(opts)) === "granted") return true;
+    return (await handle.requestPermission(opts)) === "granted";
+  }
+
+  async function linkSyncFile() {
+    if (!window.showOpenFilePicker || !window.isSecureContext) {
+      showToast("File linking requires Chrome/Edge over localhost or https.");
+      return;
+    }
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: "JSON File", accept: { "application/json": [".json"] } }],
+        multiple: false,
+      });
+      if (!handle) return;
+      fileHandle = handle;
+      await saveStoredFileHandle(handle);
+      showToast(`Linked "${handle.name}"!`);
+      openICloudSyncModal();
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        showToast("Could not link sync file.");
+      }
+    }
+  }
+
+  async function quickSaveToLinkedFile() {
+    if (!fileHandle) return saveToICloudJson();
+    try {
+      const ok = await ensureHandlePermission(fileHandle, "readwrite");
+      if (!ok) return showToast("Write permission denied for linked file.");
+      await writeToFileHandle(fileHandle);
+      showToast(`Saved to ${fileHandle.name}!`);
+      closeModal();
+    } catch (e) {
+      showToast("Could not write to linked file; try picking it again.");
+    }
+  }
+
+  async function quickLoadFromLinkedFile() {
+    if (!fileHandle) return $("#icloud-file-input").click();
+    try {
+      const ok = await ensureHandlePermission(fileHandle, "read");
+      if (!ok) return showToast("Read permission denied for linked file.");
+      const file = await fileHandle.getFile();
+      const text = await file.text();
+      const imported = JSON.parse(text);
+      if (!imported || !Array.isArray(imported.tabs) || imported.tabs.length === 0) {
+        throw new Error("Invalid format");
+      }
+      openConfirmImportModal(imported);
+    } catch (e) {
+      showToast("Could not read linked file; try loading via Finder.");
+    }
+  }
+
   async function saveToICloudJson() {
     // Use File System Access API if in a secure context (localhost/https)
     if (window.showSaveFilePicker && window.isSecureContext && window.location.protocol !== "file:") {
@@ -2231,14 +2536,9 @@
           types: [{ description: "JSON File", accept: { "application/json": [".json"] } }],
         });
         fileHandle = handle;
-        const syncTime = new Date().toISOString();
-        const jsonText = JSON.stringify({ ...state, lastSyncedAt: syncTime }, null, 2);
-        const writable = await handle.createWritable();
-        await writable.write(jsonText);
-        await writable.close();
-        state.lastSyncedAt = syncTime;
-        saveState(false);
-        showToast("Saved to selected iCloud Drive / local folder!");
+        await saveStoredFileHandle(handle);
+        await writeToFileHandle(handle);
+        showToast("Saved & linked to selected iCloud Drive / local folder!");
         closeModal();
         return;
       } catch (e) {
@@ -2381,6 +2681,20 @@
       saveState();
       renderAll();
     });
+
+    const moveActiveTab = (delta) => {
+      const activeTab = getActiveTab();
+      const idx = state.tabs.findIndex((t) => t.id === activeTab.id);
+      const nextIdx = idx + delta;
+      if (idx === -1 || nextIdx < 0 || nextIdx >= state.tabs.length) return;
+      const [moved] = state.tabs.splice(idx, 1);
+      state.tabs.splice(nextIdx, 0, moved);
+      saveState();
+      renderTabs();
+    };
+
+    $("#move-tab-left-btn").addEventListener("click", () => moveActiveTab(-1));
+    $("#move-tab-right-btn").addEventListener("click", () => moveActiveTab(1));
 
     $("#rename-tab-btn").addEventListener("click", () => {
       const tab = getActiveTab();
@@ -2538,60 +2852,6 @@
       };
       window.open((urls[engine] || urls.google) + encodeURIComponent(q), "_blank", "noopener,noreferrer");
     });
-
-    // iCloud JSON Import with confirmation & 1-step backup
-    function openConfirmImportModal(imported) {
-      const localTs = state.updatedAt ? new Date(state.updatedAt).getTime() : 0;
-      const importTs = imported.updatedAt ? new Date(imported.updatedAt).getTime() : 0;
-      const localLabel = state.updatedAt ? new Date(state.updatedAt).toLocaleString() : "Unknown";
-      const importLabel = imported.updatedAt ? new Date(imported.updatedAt).toLocaleString() : "Unknown";
-
-      let comparisonNote = "Timestamps are identical.";
-      if (importTs > localTs) {
-        comparisonNote = "The <strong>file you are loading is newer</strong> than your current browser data.";
-      } else if (localTs > importTs) {
-        comparisonNote = "Warning: Your <strong>current browser data is newer</strong> than the file you are loading.";
-      }
-
-      openModal(
-        "Confirm Load from Sync File",
-        `
-          <p class="form-hint" style="margin:0;">${comparisonNote}</p>
-          <div class="form-group">
-            <label>Comparison</label>
-            <div class="form-hint">
-              Current browser: <strong>${escapeHtml(localLabel)}</strong> (${state.tabs.length} tabs)<br/>
-              Loaded file: <strong>${escapeHtml(importLabel)}</strong> (${imported.tabs.length} tabs)
-            </div>
-          </div>
-          <p class="form-hint" style="margin:0;">
-            Your current data will be saved as a 1-step backup in case you want to undo.
-          </p>
-        `,
-        [
-          { label: "Cancel", onClick: closeModal },
-          {
-            label: "Load & Replace",
-            variant: "primary",
-            onClick: () => {
-              try {
-                localStorage.setItem(BACKUP_KEY, JSON.stringify(state));
-              } catch (err) {
-                // Ignore backup storage errors
-              }
-              normalizeState(imported);
-              imported.lastSyncedAt = new Date().toISOString();
-              state = imported;
-              saveState(false);
-              applyAppearance();
-              closeModal();
-              renderAll();
-              showToast("Loaded sync file! (Undo available in ☁️ iCloud Sync)");
-            },
-          },
-        ]
-      );
-    }
 
     $("#icloud-file-input").addEventListener("change", (e) => {
       const file = e.target.files[0];
@@ -2759,4 +3019,7 @@
   updateSyncIndicator();
   initEvents();
   renderAll();
+  loadStoredFileHandle().then((handle) => {
+    if (handle) fileHandle = handle;
+  });
 })();

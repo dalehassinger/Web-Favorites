@@ -297,6 +297,14 @@ body {
   box-shadow: 0 2px 10px rgba(56, 189, 248, 0.28);
 }
 
+.tab-btn.tab-dragging {
+  opacity: 0.45;
+}
+
+.tab-btn.tab-drop-target {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 /* Search Bar */
 .top-bar-center {
   flex: 1 1 260px;
