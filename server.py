@@ -118,6 +118,21 @@ class StartPageHandler(SimpleHTTPRequestHandler):
             self._send_json(403, {"ok": False, "error": "Forbidden"})
             return
 
+        if parsed.path in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+            self.send_response(204)
+            self.end_headers()
+            return
+
+        if parsed.path.startswith("/Web-Favorites/"):
+            rel = parsed.path[len("/Web-Favorites/"):]
+            self.path = "/" + (rel or "index.html")
+        elif parsed.path == "/Web-Favorites":
+            self.path = "/index.html"
+        elif not parsed.path.startswith("/api/"):
+            target = (APP_DIR / parsed.path.lstrip("/")).resolve()
+            if not target.exists() and "." not in Path(parsed.path).name:
+                self.path = "/index.html"
+
         super().do_GET()
 
     def do_POST(self):
