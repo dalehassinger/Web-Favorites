@@ -92,6 +92,7 @@
         finnhubApiKey: "",
         searchEngine: "filter",
         syncFilePath: "",
+        newsRefreshMinutes: 15,
       },
       tabs: [
         {
@@ -243,6 +244,7 @@
   let draggedTabId = null;
   let fileHandle = null; // Optional File System Access handle for Chromium desktop
   let localServerInfo = null; // Populated when served by local server.py
+  let localServerReady = null;
   let serverSyncTimer = null;
   let runtimeCache = loadCache();
   let clockTimer = null;
@@ -266,6 +268,10 @@
     }
     if (typeof s.settings.syncFilePath !== "string") {
       s.settings.syncFilePath = "";
+      cleaned = true;
+    }
+    if (s.settings.newsRefreshMinutes === undefined) {
+      s.settings.newsRefreshMinutes = 15;
       cleaned = true;
     }
     return cleaned;
@@ -841,6 +847,11 @@
         delete runtimeCache["urlstatus_" + widget.id];
         if (widget.type === "stocks" && Array.isArray(widget.config.symbols)) {
           widget.config.symbols.forEach((s) => delete runtimeCache["quote_" + s.symbol]);
+        }
+        if (widget.type === "news") {
+          Object.keys(runtimeCache).forEach((k) => {
+            if (k.startsWith("news_")) delete runtimeCache[k];
+          });
         }
         saveCache();
         renderGrid();
@@ -1554,6 +1565,13 @@
   // ==========================================================================
   // Widget: Custom News (Pick Topics + Custom RSS)
   // ==========================================================================
+  function getNewsRefreshMinutes(widget) {
+    if (widget && widget.config && widget.config.refreshMinutes !== undefined && widget.config.refreshMinutes !== "" && widget.config.refreshMinutes !== null) {
+      return Number(widget.config.refreshMinutes);
+    }
+    return state.settings.newsRefreshMinutes !== undefined ? Number(state.settings.newsRefreshMinutes) : 15;
+  }
+
   function renderNewsWidget(widget, container) {
     const topics = Array.isArray(widget.config.topics) ? widget.config.topics : ["AI & Tech"];
     const hasCustomRss = Boolean(widget.config.customRssUrl && widget.config.customRssUrl.trim());
@@ -1589,8 +1607,25 @@
     listEl.innerHTML = `<div class="widget-status">Loading ${activeTopic ? escapeHtml(activeTopic) + " " : ""}headlines…</div>`;
     container.appendChild(listEl);
 
-    fetchTopicNews(activeTopic, widget.config.customRssUrl, widget.config.maxItems || 7).then((articles) => {
+    const refreshMinutes = getNewsRefreshMinutes(widget);
+    const cacheMs = refreshMinutes > 0 ? refreshMinutes * 60 * 1000 : 24 * 60 * 60 * 1000;
+
+    const footerEl = document.createElement("div");
+    footerEl.className = "form-hint";
+    footerEl.style.marginTop = "8px";
+    footerEl.textContent = refreshMinutes > 0 ? `Auto-updates every ${refreshMinutes} min` : "Manual refresh";
+    container.appendChild(footerEl);
+
+    fetchTopicNews(activeTopic, widget.config.customRssUrl, widget.config.maxItems || 7, cacheMs).then((result) => {
       if (!document.body.contains(listEl)) return;
+      const articles = Array.isArray(result) ? result : (result?.items || []);
+      const updatedTs = result && !Array.isArray(result) ? result.ts : null;
+      if (updatedTs) {
+        const timeStr = new Date(updatedTs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        footerEl.textContent = refreshMinutes > 0
+          ? `Updated ${timeStr} · Auto-updates every ${refreshMinutes} min`
+          : `Updated ${timeStr} · Manual refresh`;
+      }
       const q = searchQuery.trim().toLowerCase();
       const filtered = q
         ? articles.filter((a) => a.title.toLowerCase().includes(q))
@@ -1617,22 +1652,30 @@
     });
   }
 
-  async function fetchTopicNews(topic, customRssUrl, maxItems) {
+  async function fetchTopicNews(topic, customRssUrl, maxItems, cacheMs = 15 * 60 * 1000) {
     const cleanRss = (customRssUrl || "").trim();
     const count = Math.max(1, Math.min(10, Number(maxItems) || 7));
     const cacheKey = "news_" + topic + "_" + cleanRss + "_" + count;
     const cached = runtimeCache[cacheKey];
-    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
-      return cached.data;
+    if (cached && Date.now() - cached.ts < cacheMs) {
+      return { items: cached.data, ts: cached.ts };
     }
 
     try {
-      // 1. Custom RSS or Google News Topic RSS via rss2json
+      if (localServerReady) await localServerReady;
+      // 1. Custom RSS or Google News Topic RSS (prefer direct local server /api/rss when available)
       const rssUrl = cleanRss
         ? cleanRss
         : `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=en-US&gl=US&ceid=US:en`;
 
-      const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`);
+      const endpoint = localServerInfo
+        ? `/api/rss?url=${encodeURIComponent(rssUrl)}`
+        : `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
+
+      let res = await fetch(endpoint, { cache: "no-store" });
+      if (!res.ok && localServerInfo) {
+        res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`);
+      }
       if (res.ok) {
         const json = await res.json();
         if (json.status === "ok" && Array.isArray(json.items) && json.items.length > 0) {
@@ -1642,9 +1685,10 @@
             source: it.author || json.feed?.title || topic,
             date: it.pubDate ? new Date(it.pubDate).toLocaleDateString() : "",
           }));
-          runtimeCache[cacheKey] = { ts: Date.now(), data: items };
+          const ts = Date.now();
+          runtimeCache[cacheKey] = { ts, data: items };
           saveCache();
-          return items;
+          return { items, ts };
         }
       }
     } catch (e) {
@@ -1653,11 +1697,11 @@
 
     // Do not fall back to unrelated Hacker News stories when a custom RSS feed fails or topic is empty
     if (cleanRss || !topic || !topic.trim()) {
-      return [];
+      return { items: [], ts: null };
     }
 
     try {
-      const hnRes = await fetch(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(topic)}&tags=story&hitsPerPage=${count}`);
+      const hnRes = await fetch(`https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(topic)}&tags=story&hitsPerPage=${count}`);
       const hnJson = await hnRes.json();
       const items = (hnJson.hits || [])
         .filter((h) => h.title && (h.url || h.objectID))
@@ -1668,11 +1712,12 @@
           source: "Hacker News",
           date: h.created_at ? new Date(h.created_at).toLocaleDateString() : "",
         }));
-      runtimeCache[cacheKey] = { ts: Date.now(), data: items };
+      const ts = Date.now();
+      runtimeCache[cacheKey] = { ts, data: items };
       saveCache();
-      return items;
+      return { items, ts };
     } catch (e) {
-      return [];
+      return { items: [], ts: null };
     }
   }
 
@@ -2107,6 +2152,10 @@
         </div>
       `;
     } else if (w.type === "news") {
+      const currentNewsRefresh =
+        w.config.refreshMinutes !== undefined && w.config.refreshMinutes !== "" && w.config.refreshMinutes !== null
+          ? String(w.config.refreshMinutes)
+          : "";
       extraHtml = `
         <div class="form-group">
           <label for="ws-topics">Topics (comma-separated)</label>
@@ -2121,6 +2170,17 @@
           <label for="ws-news-count">Number of Articles (1–10)</label>
           <input id="ws-news-count" type="number" class="form-control" value="${Math.min(10, Number(w.config.maxItems || 7))}" min="1" max="10" />
           <span class="form-hint">Free RSS feeds return up to 10 recent items.</span>
+        </div>
+        <div class="form-group">
+          <label for="ws-news-refresh">Auto-Update Interval</label>
+          <select id="ws-news-refresh" class="form-control">
+            <option value="" ${currentNewsRefresh === "" ? "selected" : ""}>Use Global Setting (${state.settings.newsRefreshMinutes ?? 15} min)</option>
+            <option value="5" ${currentNewsRefresh === "5" ? "selected" : ""}>Every 5 minutes</option>
+            <option value="15" ${currentNewsRefresh === "15" ? "selected" : ""}>Every 15 minutes</option>
+            <option value="30" ${currentNewsRefresh === "30" ? "selected" : ""}>Every 30 minutes</option>
+            <option value="60" ${currentNewsRefresh === "60" ? "selected" : ""}>Every 60 minutes</option>
+            <option value="0" ${currentNewsRefresh === "0" ? "selected" : ""}>Manual only (click ↻)</option>
+          </select>
         </div>
       `;
     } else if (w.type === "embed") {
@@ -2272,6 +2332,8 @@
               w.config.activeTopic = topics[0] || "";
               w.config.customRssUrl = $("#ws-rss").value.trim();
               w.config.maxItems = Math.max(1, Math.min(10, Number($("#ws-news-count").value) || 7));
+              const newsRefVal = $("#ws-news-refresh") ? $("#ws-news-refresh").value : "";
+              w.config.refreshMinutes = newsRefVal === "" ? "" : Number(newsRefVal);
               Object.keys(runtimeCache).forEach((k) => {
                 if (k.startsWith("news_")) delete runtimeCache[k];
               });
@@ -2698,6 +2760,16 @@
           <div class="wallpaper-presets">${swatches}</div>
         </div>
         <div class="form-group">
+          <label for="set-news-refresh">News &amp; RSS Auto-Update Interval</label>
+          <select id="set-news-refresh" class="form-control">
+            <option value="5" ${Number(s.newsRefreshMinutes ?? 15) === 5 ? "selected" : ""}>Every 5 minutes</option>
+            <option value="15" ${Number(s.newsRefreshMinutes ?? 15) === 15 ? "selected" : ""}>Every 15 minutes (Recommended)</option>
+            <option value="30" ${Number(s.newsRefreshMinutes ?? 15) === 30 ? "selected" : ""}>Every 30 minutes</option>
+            <option value="60" ${Number(s.newsRefreshMinutes ?? 15) === 60 ? "selected" : ""}>Every 60 minutes</option>
+            <option value="0" ${Number(s.newsRefreshMinutes ?? 15) === 0 ? "selected" : ""}>Manual only (click ↻)</option>
+          </select>
+        </div>
+        <div class="form-group">
           <label for="set-finnhub">Optional Finnhub API Key (for live AVGO stock card prices)</label>
           <input id="set-finnhub" class="form-control" value="${escapeHtml(s.finnhubApiKey || "")}" placeholder="Free key from finnhub.io (or use TradingView embed)" />
         </div>
@@ -2764,6 +2836,11 @@
         document.querySelectorAll(".wallpaper-swatch").forEach((x) => x.classList.remove("active"));
         sw.classList.add("active");
       });
+    });
+    $("#set-news-refresh").addEventListener("change", (e) => {
+      state.settings.newsRefreshMinutes = Number(e.target.value);
+      saveState();
+      renderGrid();
     });
     $("#set-finnhub").addEventListener("change", (e) => {
       state.settings.finnhubApiKey = e.target.value.trim();
@@ -3137,6 +3214,27 @@
               }
             }
           });
+
+        getActiveTab()
+          .widgets.filter((w) => w.type === "news")
+          .forEach((w) => {
+            const mins = getNewsRefreshMinutes(w);
+            if (mins <= 0) return;
+            const topics = Array.isArray(w.config.topics) ? w.config.topics : ["AI & Tech"];
+            const activeTopic = topics.length
+              ? (topics.includes(w.config.activeTopic) ? w.config.activeTopic : topics[0])
+              : "";
+            const cleanRss = (w.config.customRssUrl || "").trim();
+            const count = Math.max(1, Math.min(10, Number(w.config.maxItems) || 7));
+            const cached = runtimeCache["news_" + activeTopic + "_" + cleanRss + "_" + count];
+            if (!cached || Date.now() - cached.ts >= mins * 60 * 1000) {
+              const card = document.querySelector(`.widget-card[data-widget-id="${w.id}"] .widget-body`);
+              if (card) {
+                card.innerHTML = "";
+                renderNewsWidget(w, card);
+              }
+            }
+          });
       }
     }, 5000);
 
@@ -3173,8 +3271,8 @@
   applyAppearance();
   updateSyncIndicator();
   initEvents();
+  localServerReady = detectLocalServer();
   renderAll();
-  detectLocalServer();
   loadStoredFileHandle().then((handle) => {
     if (handle) fileHandle = handle;
   });

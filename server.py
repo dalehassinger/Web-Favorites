@@ -11,12 +11,17 @@ import mimetypes
 import os
 import signal
 import socket
+import ssl
 import sys
 import threading
 import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 SCRIPT_PATH = Path(__file__).resolve()
@@ -69,6 +74,105 @@ def save_config(cfg):
     tmp = CONFIG_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, CONFIG_FILE)
+
+
+def _parse_pub_ts(date_str):
+    if not date_str:
+        return 0
+    s = date_str.strip()
+    try:
+        dt = parsedate_to_datetime(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        pass
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return 0
+
+
+def fetch_rss_feed(rss_url):
+    req = urllib.request.Request(
+        rss_url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) StartPage/1.0",
+            "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+        },
+    )
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+        xml_bytes = resp.read()
+    root = ET.fromstring(xml_bytes)
+
+    def _local(tag):
+        return tag.split("}", 1)[-1] if "}" in tag else tag
+
+    def _child_text(parent, *names):
+        for child in parent:
+            if _local(child.tag) in names and child.text:
+                return child.text.strip()
+        return ""
+
+    feed_title = ""
+    items = []
+    root_name = _local(root.tag)
+
+    if root_name == "rss" or root.find("channel") is not None:
+        channel = root.find("channel") or root
+        feed_title = _child_text(channel, "title")
+        for item in channel:
+            if _local(item.tag) != "item":
+                continue
+            title = _child_text(item, "title")
+            link = _child_text(item, "link")
+            pub_date = _child_text(item, "pubDate", "date", "published", "updated")
+            author = _child_text(item, "source", "creator", "author") or feed_title
+            if title and link:
+                items.append(
+                    {
+                        "title": title,
+                        "link": link,
+                        "pubDate": pub_date,
+                        "author": author,
+                        "_ts": _parse_pub_ts(pub_date),
+                    }
+                )
+    elif root_name == "feed":
+        feed_title = _child_text(root, "title")
+        for entry in root:
+            if _local(entry.tag) != "entry":
+                continue
+            title = _child_text(entry, "title")
+            link = ""
+            for child in entry:
+                if _local(child.tag) == "link":
+                    rel = child.attrib.get("rel", "alternate")
+                    href = child.attrib.get("href", "")
+                    if href and (rel == "alternate" or not link):
+                        link = href
+            pub_date = _child_text(entry, "published", "updated")
+            author_el = next((c for c in entry if _local(c.tag) == "author"), None)
+            author = (_child_text(author_el, "name") if author_el is not None else "") or feed_title
+            if title and link:
+                items.append(
+                    {
+                        "title": title,
+                        "link": link,
+                        "pubDate": pub_date,
+                        "author": author,
+                        "_ts": _parse_pub_ts(pub_date),
+                    }
+                )
+
+    items.sort(key=lambda x: x["_ts"], reverse=True)
+    for it in items:
+        it.pop("_ts", None)
+    return {"status": "ok", "feed": {"title": feed_title}, "items": items}
 
 
 class StartPageHandler(SimpleHTTPRequestHandler):
@@ -124,6 +228,18 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
+        if parsed.path == "/api/rss":
+            qs = parse_qs(parsed.query)
+            rss_url = (qs.get("url") or [""])[0].strip()
+            if not rss_url.startswith(("http://", "https://")):
+                self._send_json(400, {"status": "error", "error": "Invalid RSS URL"})
+                return
+            try:
+                self._send_json(200, fetch_rss_feed(rss_url))
+            except Exception as exc:
+                self._send_json(502, {"status": "error", "error": str(exc)})
+            return
+
         if parsed.path in ("/server-config.json", "/server.py", "/manage-service.sh"):
             self._send_json(403, {"ok": False, "error": "Forbidden"})
             return
@@ -141,11 +257,8 @@ class StartPageHandler(SimpleHTTPRequestHandler):
         elif not parsed.path.startswith("/api/"):
             target = (APP_DIR / parsed.path.lstrip("/")).resolve()
             if not target.exists():
-                accept = self.headers.get("Accept", "")
-                if "text/html" in accept or "." not in Path(parsed.path).name:
-                    self.path = "/index.html"
-                else:
-                    print(f"[404] {self.path}", file=sys.stderr, flush=True)
+                print(f"[404->index] {self.path}", file=sys.stderr, flush=True)
+                self.path = "/index.html"
 
         super().do_GET()
 
