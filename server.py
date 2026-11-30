@@ -19,7 +19,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 APP_DIR = Path(__file__).resolve().parent
+SCRIPT_PATH = Path(__file__).resolve()
 CONFIG_FILE = APP_DIR / "server-config.json"
+_active_server = None
+_reload_requested = False
 
 DEFAULT_PORT = 8080
 DEFAULT_SYNC_FILE = str(
@@ -39,6 +42,13 @@ def get_lan_ip():
         return socket.gethostname()
 
 
+def normalize_sync_path(raw_path):
+    p = Path(str(raw_path).strip()).expanduser()
+    if p.is_dir() or str(raw_path).rstrip().endswith("/") or p.suffix.lower() != ".json":
+        p = p / "startpage-sync.json"
+    return str(p)
+
+
 def load_config():
     cfg = {"port": DEFAULT_PORT, "sync_file": DEFAULT_SYNC_FILE, "lan_access": True}
     if CONFIG_FILE.exists():
@@ -47,7 +57,7 @@ def load_config():
             if isinstance(data.get("port"), int) and 1024 <= data["port"] <= 65535:
                 cfg["port"] = data["port"]
             if isinstance(data.get("sync_file"), str) and data["sync_file"].strip():
-                cfg["sync_file"] = data["sync_file"].strip()
+                cfg["sync_file"] = normalize_sync_path(data["sync_file"])
             if isinstance(data.get("lan_access"), bool):
                 cfg["lan_access"] = data["lan_access"]
         except Exception:
@@ -118,7 +128,7 @@ class StartPageHandler(SimpleHTTPRequestHandler):
             self._send_json(403, {"ok": False, "error": "Forbidden"})
             return
 
-        if parsed.path in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+        if parsed.path.startswith("/favicon") or parsed.path.startswith("/apple-touch-icon"):
             self.send_response(204)
             self.end_headers()
             return
@@ -130,8 +140,12 @@ class StartPageHandler(SimpleHTTPRequestHandler):
             self.path = "/index.html"
         elif not parsed.path.startswith("/api/"):
             target = (APP_DIR / parsed.path.lstrip("/")).resolve()
-            if not target.exists() and "." not in Path(parsed.path).name:
-                self.path = "/index.html"
+            if not target.exists():
+                accept = self.headers.get("Accept", "")
+                if "text/html" in accept or "." not in Path(parsed.path).name:
+                    self.path = "/index.html"
+                else:
+                    print(f"[404] {self.path}", file=sys.stderr, flush=True)
 
         super().do_GET()
 
@@ -167,7 +181,7 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                         return
                     cfg["port"] = new_port
                 if "sync_file" in body and isinstance(body["sync_file"], str) and body["sync_file"].strip():
-                    cfg["sync_file"] = body["sync_file"].strip()
+                    cfg["sync_file"] = normalize_sync_path(body["sync_file"])
                 if "lan_access" in body and isinstance(body["lan_access"], bool):
                     cfg["lan_access"] = body["lan_access"]
                 save_config(cfg)
@@ -183,10 +197,12 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                     },
                 )
                 if needs_restart:
-                    # Exit after flushing response so launchd KeepAlive restarts on the new port
                     def _restart():
-                        time.sleep(0.4)
-                        os.kill(os.getpid(), signal.SIGTERM)
+                        global _reload_requested
+                        time.sleep(0.3)
+                        _reload_requested = True
+                        if _active_server is not None:
+                            _active_server.shutdown()
 
                     threading.Thread(target=_restart, daemon=True).start()
             except Exception as exc:
@@ -201,14 +217,37 @@ class StartPageHandler(SimpleHTTPRequestHandler):
 
 
 def main():
+    global _active_server, _reload_requested
+    _reload_requested = False
     mimetypes.add_type("application/manifest+json", ".webmanifest")
     cfg = load_config()
     if not CONFIG_FILE.exists():
         save_config(cfg)
     port = int(os.environ.get("STARTPAGE_PORT", cfg["port"]))
     bind_host = "0.0.0.0" if cfg["lan_access"] else "127.0.0.1"
+    ThreadingHTTPServer.allow_reuse_address = True
     server = ThreadingHTTPServer((bind_host, port), StartPageHandler)
+    _active_server = server
     print(f"StartPage server listening on http://{bind_host}:{port}", flush=True)
+
+    start_mtime = SCRIPT_PATH.stat().st_mtime
+
+    def _watch_self():
+        global _reload_requested
+        while not _reload_requested:
+            time.sleep(2.0)
+            try:
+                mtime = SCRIPT_PATH.stat().st_mtime
+                if mtime != start_mtime:
+                    source = SCRIPT_PATH.read_text(encoding="utf-8")
+                    compile(source, str(SCRIPT_PATH), "exec")
+                    _reload_requested = True
+                    server.shutdown()
+                    break
+            except Exception:
+                pass
+
+    threading.Thread(target=_watch_self, daemon=True).start()
 
     def _shutdown(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
@@ -219,6 +258,8 @@ def main():
         server.serve_forever()
     finally:
         server.server_close()
+        if _reload_requested:
+            os.execv(sys.executable, [sys.executable, str(SCRIPT_PATH)])
 
 
 if __name__ == "__main__":
