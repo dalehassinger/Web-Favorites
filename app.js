@@ -1362,7 +1362,7 @@
     const isFresh = cached && cached.data && cached.data.hourly && Date.now() - cached.ts < 15 * 60 * 1000;
 
     if (isFresh) {
-      drawWeatherData(widget, contentEl, cached.data);
+      drawWeatherData(widget, contentEl, cached.data, cached.ts);
       return;
     }
 
@@ -1377,10 +1377,11 @@
         .then((r) => r.json())
         .then((data) => {
           const payload = { ...data, cityLabel: cityLabel || "Local Weather" };
-          runtimeCache[cacheKey] = { ts: Date.now(), data: payload };
+          const ts = Date.now();
+          runtimeCache[cacheKey] = { ts, data: payload };
           saveCache();
           if (document.body.contains(contentEl)) {
-            drawWeatherData(widget, contentEl, payload);
+            drawWeatherData(widget, contentEl, payload, ts);
           }
         })
         .catch(() => {
@@ -1427,7 +1428,7 @@
     });
   }
 
-  function drawWeatherData(widget, container, data) {
+  function drawWeatherData(widget, container, data, updatedTs = null) {
     const cur = data.current || {};
     const daily = data.daily || {};
     const unitSymbol = widget.config.unit === "C" ? "°C" : "°F";
@@ -1476,6 +1477,10 @@
       }
     }
 
+    const updatedStr = updatedTs
+      ? new Date(updatedTs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "";
+
     container.innerHTML = `
       <div class="weather-main">
         <div class="weather-temp-wrap">
@@ -1492,6 +1497,9 @@
       </div>
       <div class="weather-forecast">${forecastHtml}</div>
       ${hourlyHtml ? `<div class="weather-hourly-wrap"><div class="weather-section-label">Hourly</div><div class="weather-hourly">${hourlyHtml}</div></div>` : ""}
+      <div class="form-hint" style="margin-top:8px;">
+        ${updatedStr ? `Updated ${updatedStr} · ` : ""}Auto-updates every 15 min
+      </div>
     `;
   }
 

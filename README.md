@@ -2,7 +2,7 @@
 
 A lightweight, zero-build personal start page with adaptive glassmorphism UI, multi-column tabs, local + hourly weather, auto-refreshing stock/crypto tickers (including `AVGO`), custom topic news, and **iCloud Drive JSON Sync** across Mac, iPhone, and iPad.
 
-![StartPage Main tab: two weather cards, sunrise and sunset, collapsed link groups, a reminder note and a 12-stock watchlist](docs/screenshots/dashboard-dark.jpg)
+![StartPage Main tab: multi-city weather, sectioned Favorites, a Stock Detail chart, a stock watchlist, a reminder note and sunrise and sunset](docs/screenshots/dashboard-dark.jpg)
 
 ## Live Web Page
 
@@ -22,27 +22,38 @@ Anyone is welcome to use https://dalehassinger.github.io/Web-Favorites/ (from ht
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/blogs-news.jpg" alt="Blogs | News tab with VMware community blog feeds and topic-based tech headlines" /></td>
-    <td width="50%"><img src="docs/screenshots/lab-status.jpg" alt="Lab tab with URL Status cards showing OK for ESX hosts, VCF management and a NAS" /></td>
+    <td width="50%"><img src="docs/screenshots/news.jpg" alt="News tab with four topic-based headline widgets" /></td>
+    <td width="50%"><img src="docs/screenshots/blogs.jpg" alt="Blogs tab with VMware community blogs, Anthropic and OpenAI news, and a podcast feed" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>Blogs | News</strong>: RSS blog feeds and topic headlines</td>
+    <td align="center"><strong>News</strong>: 4 columns of topic headlines with clickable topic chips</td>
+    <td align="center"><strong>Blogs</strong>: RSS feeds from blogs, vendors and podcasts</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/stocks.jpg" alt="Stocks tab with three Stock Detail and Chart widgets showing intraday charts and key stats" /></td>
+    <td width="50%"><img src="docs/screenshots/lab-status.jpg" alt="Lab tab with URL Status cards for ESX hosts, VCF management and a NAS" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Stocks</strong>: Stock Detail &amp; Chart cards with 1D–5Y ranges</td>
     <td align="center"><strong>Lab</strong>: URL Status checks for homelab hosts</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/edit-mode.jpg" alt="Edit mode with drag handles, column slider and rename or delete tab controls" /></td>
-    <td width="50%"><img src="docs/screenshots/add-widget.jpg" alt="Add Widget picker listing all widget types" /></td>
+    <td width="50%"><img src="docs/screenshots/edit-mode.jpg" alt="Edit mode with drag handles, tab reorder arrows, column slider and rename or delete tab controls" /></td>
+    <td width="50%"><img src="docs/screenshots/add-widget.jpg" alt="Add Widget picker listing all widget types, including Stock Detail and URL Status" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>Edit mode</strong>: drag widgets, set columns, rename tabs</td>
+    <td align="center"><strong>Edit mode</strong>: drag widgets, reorder tabs, set columns</td>
     <td align="center"><strong>Add Widget</strong> picker</td>
   </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/widget-settings.jpg" alt="Widget Settings for the Weather widget with page selector, card color swatches and reorderable locations" /></td>
+    <td width="50%" align="center"><img src="docs/screenshots/mobile.jpg" alt="StartPage on an iPhone-sized screen" width="260" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Widget Settings</strong>: move to another page, card colors, locations</td>
+    <td align="center"><strong>iPhone</strong> layout: single column with the search bar kept visible</td>
+  </tr>
 </table>
-
-<p align="center">
-  <img src="docs/screenshots/mobile.jpg" alt="StartPage on an iPhone-sized screen" width="300" /><br/>
-  <strong>iPhone</strong> layout: single column with the search bar kept visible
-</p>
 
 ---
 
@@ -88,42 +99,46 @@ git push -u origin main
 
 ### Run as a macOS Background Service (Auto-Start + Auto-Save to iCloud Drive)
 
-To run StartPage automatically in the background on macOS (with port control in **⚙ Settings** and automatic saving to `~/Library/Mobile Documents/com~apple~CloudDocs/Web-Favorites/startpage-sync.json`):
+To run StartPage automatically in the background on macOS (with port control, LAN access for iPhone/iPad on the same Wi‑Fi, direct uncached RSS/stock fetching, and automatic saving to `~/Library/Mobile Documents/com~apple~CloudDocs/Web-Favorites/startpage-sync.json`):
 
 ```bash
 ./manage-service.sh install    # Install & start LaunchAgent (auto-starts at login)
-./manage-service.sh status     # Check service status
+./manage-service.sh status     # Check service status + Mac & iPhone/iPad URLs
 ./manage-service.sh restart    # Restart service
 ./manage-service.sh uninstall  # Stop & remove LaunchAgent
 ```
 
-Once running, open `http://127.0.0.1:8080` (or change the port anytime in **⚙ Settings → Local Background Server Port**).
+Once running, open `http://127.0.0.1:8080` (or change the port and toggle **iPhone/iPad LAN access** anytime in **⚙ Settings → Local Background Server Port**). `server.py` automatically reloads itself if updated.
+
+> **macOS Privacy Tip:** If `launchd` reports `Operation not permitted` in `~/Library/Logs/StartPage/stderr.log`, grant **Full Disk Access** to `/Library/Developer/CommandLineTools/usr/bin/python3` in **System Settings → Privacy & Security → Full Disk Access**, then run `./manage-service.sh restart`.
 
 ---
 
 ## Syncing Across Devices via iCloud Drive
 
-All changes auto-save immediately in your browser's `localStorage` (and sync live across multiple open StartPage browser tabs). To sync across Desktop, iPhone, and iPad:
+All changes auto-save immediately in your browser's `localStorage` (and sync live across multiple open StartPage browser tabs). When running via `server.py`, edits from Mac, iPhone, or iPad also auto-save directly to your iCloud Drive `startpage-sync.json`. To sync manually:
 
 1. Click **☁️ iCloud Sync** in the top bar.
-2. Save `startpage-sync.json` to your **iCloud Drive** (on iPhone/iPad, tap **📤 Share / Save to Files → iCloud Drive**).
-3. On your other device, click **☁️ iCloud Sync → 📂 Load from iCloud Drive** and select `startpage-sync.json` (shows a timestamp comparison before replacing, and keeps a 1-step **↩ Undo Last Sync Load** backup).
+2. Save `startpage-sync.json` to your **iCloud Drive** (in Chrome/Edge on `localhost` or `https://`, you can link your `startpage-sync.json` once for 1-click **Quick Save** & **Quick Load**; on iPhone/iPad, tap **📤 Share / Save to Files → iCloud Drive**).
+3. You can also save your preferred **Sync File Path Reference** and click **Copy** to paste it into macOS Finder’s `⌘⇧G` dialog.
+4. On your other device, click **☁️ iCloud Sync → 📂 Load from iCloud Drive** and select `startpage-sync.json` (shows a timestamp comparison before replacing, and keeps a 1-step **↩ Undo Last Sync Load** backup).
 
 ---
 
 ## Widgets & Features
 
-- **Multiple Favorites Groups**: Add multiple **Favorites Group** widgets, drag single favorites between groups (or reorder within a group), or use **Edit → Favorites Group** on iPhone/iPad. Supports automatic favicons and unlimited `.html` browser bookmark imports.
-- **Local & Hourly Weather**: Uses browser geolocation (or a custom city in `⋯` settings) via Open-Meteo with °F/°C toggle, 3-day forecast, and a timezone-accurate 12-hour scrollable hourly forecast.
-- **Sun (Sunrise & Sunset)**: Displays local or custom-city sunrise, sunset, total daylight hours, a live daylight progress bar, and a countdown to the next sunrise or sunset using Open-Meteo.
-- **Stocks & Crypto (`AVGO`, `AAPL`, `NVDA`, `BTC-USD`, etc.)**:
+- **Multi-Section Favorites Groups**: Organize links into multiple subject sections inside a single **Favorites Group** widget with clickable & drag-to-reorder subject pills, drag-and-drop links between groups, automatic favicons, and `.html` browser bookmark imports.
+- **Multi-Location Local & Hourly Weather**: Track multiple cities in one Weather widget with clickable & drag-to-reorder city pills, Open-Meteo current conditions, 3-day forecast, 12-hour scrollable hourly forecast, °F/°C toggle, and last-updated timestamp.
+- **Stock Detail & Chart (Apple Stocks Style)**: Track multiple tickers in one interactive card (`AVGO`, `AAPL`, `NVDA`, etc.) with drag-to-reorder ticker pills, regular + after-hours/pre-market quotes, `1D`–`5Y` SVG area chart with hover tooltip, key stats (`Open`, `High`, `Low`, `Vol`, `52W H/L`, `Prev Close`), and `1–6` column span.
+- **Stocks & Crypto Watchlist (`AVGO`, `AAPL`, `NVDA`, `BTC-USD`, etc.)**:
   - Automatically pulls live stock & crypto quotes with no API key required (with optional Finnhub key in **⚙ Settings** or **TradingView Embed** mode in `⋯` settings).
-  - Configurable auto-refresh interval in `⋯` settings (**15 min**, **30 min**, **5 min**, **60 min**, or **Manual**).
-- **Custom News & RSS**: Pick your own topic chips (`AI & Tech`, `Semiconductors`, `Finance`, etc.) or leave topics blank and use a Custom RSS Feed URL, with configurable article count (**1–10**).
-- **Clock & Date** (live time + date updates), **Quick Notes**, and **Custom Embed** widgets (supports custom height `120–1200px` and spanning **`1–6` columns**).
-- **Collapsible Layout & Controls**:
-  - Collapse or expand individual widgets (`▾` / `▸` or click the widget title) — state is remembered and synced.
-  - **Open All Widgets** (`⊞`) and **Collapse All Widgets** (`⊟`) buttons in the top menu.
-  - Collapse/expand the top control buttons (`▴` / `▾`) while keeping the **Search / Filter** bar visible (great on iPhone).
-  - **Edit Mode (`✎`)**: Adjust columns per tab (`1–6`, non-destructive to existing widgets), drag widgets to reorder or move between columns, and confirm before deleting any widget.
-- **Adaptive Glassmorphism UI**: **Auto (System)**, **Dark Glass**, **Light Glass**, **Grey Glass**, and **VMware VCF Operations Dark Mode** themes, adjustable card opacity & blur, and curated color/gradient background themes.
+  - Configurable auto-refresh interval in `⋯` settings (**5**, **15**, **30**, **60 min**, or **Manual**).
+- **Custom News & RSS**: Pick your own topic chips (`AI & Tech`, `Semiconductors`, `Finance`, etc.) or use a Custom RSS Feed URL with configurable article count (**1–10**), `Updated` timestamp, direct uncached RSS fetching when running `server.py`, and configurable global (**⚙ Settings**) + per-widget (**`⋯`**) auto-update intervals.
+- **URL Status Monitor**: Monitor public and local/LAN URLs with `OK` / `Down` status pills and configurable check intervals.
+- **Sun (Sunrise & Sunset)**, **Clock & Date** (live time + date updates), **Quick Notes**, and **Custom Embed** widgets (supports custom height `120–1200px` and spanning **`1–6` columns**).
+- **Tab & Widget Management**:
+  - **Reorder Tabs**: Drag tabs directly in the top bar (or use `‹` / `›` in Edit Mode).
+  - **Move Widgets Between Pages**: Move any existing widget to another page/tab in **`⋯` Widget Settings** without re-entering its configuration.
+  - **Collapsible Layout & Controls**: Collapse/expand individual widgets (`▾` or click title), **Open All** / **Collapse All** in the top bar, and **Edit Mode (`✎`)** to adjust columns (`1–6`) and drag widgets.
+  - **Keyboard Shortcuts**: Press **`⌘K`** (or **`/`**) to focus Search/Filter, and **`Escape`** to close modals.
+- **Modern Adaptive Glassmorphism UI**: **Auto (System)**, **Dark Glass**, **Light Glass**, **Grey Glass**, and **VMware VCF Operations Dark Mode** themes, per-widget **Card Shade / Color** swatches (`Auto`, `Neutral`, `Blue`, `Indigo`, `Teal`, `Emerald`, `Amber`, `Rose`, `Violet`), adjustable card opacity & blur, and curated background themes.
