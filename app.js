@@ -659,7 +659,10 @@
     const spannedWidgets = [];
     const columnWidgets = [];
     tab.widgets.forEach((widget) => {
-      const span = widget.type === "embed" ? Math.max(1, Math.min(colCount, Number(widget.config.colSpan) || 1)) : 1;
+      const span =
+        widget.type === "embed" || widget.type === "stockchart"
+          ? Math.max(1, Math.min(colCount, Number(widget.config.colSpan) || 1))
+          : 1;
       if (span > 1) {
         spannedWidgets.push({ widget, span });
       } else {
@@ -835,7 +838,7 @@
       actions.appendChild(addLinkBtn);
     }
 
-    if (widget.type === "weather" || widget.type === "sun" || widget.type === "stocks" || widget.type === "news" || widget.type === "urlstatus") {
+    if (widget.type === "weather" || widget.type === "sun" || widget.type === "stocks" || widget.type === "stockchart" || widget.type === "news" || widget.type === "urlstatus") {
       const refreshBtn = document.createElement("button");
       refreshBtn.className = "icon-btn tiny";
       refreshBtn.title = "Refresh";
@@ -845,8 +848,19 @@
         delete runtimeCache[widget.id];
         delete runtimeCache["sun_" + widget.id];
         delete runtimeCache["urlstatus_" + widget.id];
+        Object.keys(runtimeCache).forEach((k) => {
+          if (k.startsWith("weather_" + widget.id + "_")) delete runtimeCache[k];
+        });
         if (widget.type === "stocks" && Array.isArray(widget.config.symbols)) {
           widget.config.symbols.forEach((s) => delete runtimeCache["quote_" + s.symbol]);
+        }
+        if (widget.type === "stockchart") {
+          const activeSym = (widget.config.activeSymbol || widget.config.symbol || "").toUpperCase();
+          Object.keys(runtimeCache).forEach((k) => {
+            if (k.startsWith("stockchart_" + activeSym + "_") || k.startsWith("stockchart_")) {
+              delete runtimeCache[k];
+            }
+          });
         }
         if (widget.type === "news") {
           Object.keys(runtimeCache).forEach((k) => {
@@ -912,6 +926,9 @@
       case "stocks":
         renderStocksWidget(widget, body);
         break;
+      case "stockchart":
+        renderStockChartWidget(widget, body);
+        break;
       case "news":
         renderNewsWidget(widget, body);
         break;
@@ -937,28 +954,54 @@
   // ==========================================================================
   // Widget: Bookmarks / Favorites
   // ==========================================================================
+  function getBookmarkSections(widget) {
+    if (Array.isArray(widget.config.sections) && widget.config.sections.length > 0) {
+      return widget.config.sections;
+    }
+    const sec = {
+      id: uid("sec"),
+      name: "General",
+      items: Array.isArray(widget.config.items) ? widget.config.items : [],
+    };
+    widget.config.sections = [sec];
+    widget.config.activeSectionId = sec.id;
+    return widget.config.sections;
+  }
+
+  function getActiveBookmarkSection(widget) {
+    const sections = getBookmarkSections(widget);
+    const active = sections.find((s) => s.id === widget.config.activeSectionId) || sections[0];
+    widget.config.activeSectionId = active.id;
+    active.items = Array.isArray(active.items) ? active.items : [];
+    widget.config.items = active.items;
+    return active;
+  }
+
+  let draggedBookmarkSection = null;
+
   function moveBookmarkBetweenGroups(fromWidgetId, bookmarkId, toWidgetId, targetBookmarkId = null) {
     const tab = getActiveTab();
     const fromWidget = tab.widgets.find((w) => w.id === fromWidgetId && w.type === "bookmarks");
     const toWidget = tab.widgets.find((w) => w.id === toWidgetId && w.type === "bookmarks");
     if (!fromWidget || !toWidget) return;
 
-    const fromItems = fromWidget.config.items || [];
+    const fromSec = getActiveBookmarkSection(fromWidget);
+    const toSec = getActiveBookmarkSection(toWidget);
+    const fromItems = fromSec.items;
     const idx = fromItems.findIndex((b) => b.id === bookmarkId);
     if (idx === -1) return;
 
     const [moved] = fromItems.splice(idx, 1);
-    toWidget.config.items = toWidget.config.items || [];
 
     if (targetBookmarkId) {
-      const targetIdx = toWidget.config.items.findIndex((b) => b.id === targetBookmarkId);
+      const targetIdx = toSec.items.findIndex((b) => b.id === targetBookmarkId);
       if (targetIdx !== -1) {
-        toWidget.config.items.splice(targetIdx, 0, moved);
+        toSec.items.splice(targetIdx, 0, moved);
       } else {
-        toWidget.config.items.push(moved);
+        toSec.items.push(moved);
       }
     } else {
-      toWidget.config.items.push(moved);
+      toSec.items.push(moved);
     }
 
     saveState();
@@ -966,7 +1009,79 @@
   }
 
   function renderBookmarksWidget(widget, container) {
-    const items = widget.config.items || [];
+    container.innerHTML = "";
+    const sections = getBookmarkSections(widget);
+    const activeSec = getActiveBookmarkSection(widget);
+
+    if (sections.length > 1) {
+      const bar = document.createElement("div");
+      bar.className = "news-topics-bar";
+      bar.style.marginBottom = "10px";
+      sections.forEach((sec) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "topic-chip" + (sec.id === activeSec.id ? " active" : "");
+        chip.textContent = sec.name || "Untitled";
+        chip.draggable = true;
+        chip.title = "Click to view · Drag to reorder";
+
+        chip.addEventListener("click", () => {
+          widget.config.activeSectionId = sec.id;
+          widget.config.items = sec.items || [];
+          saveState();
+          renderBookmarksWidget(widget, container);
+        });
+
+        chip.addEventListener("dragstart", (e) => {
+          e.stopPropagation();
+          draggedBookmarkSection = { widgetId: widget.id, secId: sec.id };
+          chip.classList.add("tab-dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", sec.id);
+          }
+        });
+
+        chip.addEventListener("dragend", () => {
+          draggedBookmarkSection = null;
+          chip.classList.remove("tab-dragging");
+          bar.querySelectorAll(".tab-drop-target").forEach((el) => el.classList.remove("tab-drop-target"));
+        });
+
+        chip.addEventListener("dragover", (e) => {
+          if (!draggedBookmarkSection || draggedBookmarkSection.widgetId !== widget.id || draggedBookmarkSection.secId === sec.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          chip.classList.add("tab-drop-target");
+        });
+
+        chip.addEventListener("dragleave", () => {
+          chip.classList.remove("tab-drop-target");
+        });
+
+        chip.addEventListener("drop", (e) => {
+          if (!draggedBookmarkSection || draggedBookmarkSection.widgetId !== widget.id || draggedBookmarkSection.secId === sec.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          chip.classList.remove("tab-drop-target");
+          const fromIdx = sections.findIndex((s) => s.id === draggedBookmarkSection.secId);
+          const origTargetIdx = sections.findIndex((s) => s.id === sec.id);
+          draggedBookmarkSection = null;
+          if (fromIdx === -1 || origTargetIdx === -1) return;
+          const [moved] = sections.splice(fromIdx, 1);
+          const newTargetIdx = sections.findIndex((s) => s.id === sec.id);
+          const insertIdx = fromIdx < origTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+          sections.splice(insertIdx, 0, moved);
+          saveState();
+          renderBookmarksWidget(widget, container);
+        });
+
+        bar.appendChild(chip);
+      });
+      container.appendChild(bar);
+    }
+
+    const items = activeSec.items || [];
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
       ? items.filter(
@@ -1108,7 +1223,8 @@
       delBtn.setAttribute("aria-label", "Delete favorite");
       delBtn.innerHTML = ICONS.close;
       delBtn.addEventListener("click", () => {
-        widget.config.items = widget.config.items.filter((x) => x.id !== bm.id);
+        activeSec.items = activeSec.items.filter((x) => x.id !== bm.id);
+        widget.config.items = activeSec.items;
         saveState();
         renderGrid();
       });
@@ -1147,16 +1263,110 @@
     return map[code] || ["🌡", "Weather"];
   }
 
+  function getWeatherLocations(widget) {
+    if (Array.isArray(widget.config.locations) && widget.config.locations.length > 0) {
+      return widget.config.locations;
+    }
+    const loc = {
+      id: uid("loc"),
+      city: widget.config.city || "",
+      lat: widget.config.lat ?? null,
+      lon: widget.config.lon ?? null,
+    };
+    widget.config.locations = [loc];
+    widget.config.activeLocationId = loc.id;
+    return widget.config.locations;
+  }
+
+  let draggedWeatherLoc = null;
+
   function renderWeatherWidget(widget, container) {
-    const cached = runtimeCache[widget.id];
+    const locations = getWeatherLocations(widget);
+    let activeLoc = locations.find((l) => l.id === widget.config.activeLocationId) || locations[0];
+    widget.config.activeLocationId = activeLoc.id;
+
+    if (locations.length > 1) {
+      const bar = document.createElement("div");
+      bar.className = "news-topics-bar";
+      bar.style.marginBottom = "10px";
+      locations.forEach((loc) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "topic-chip" + (loc.id === activeLoc.id ? " active" : "");
+        chip.textContent = loc.city || "Current Location";
+        chip.draggable = true;
+        chip.title = "Click to view · Drag to reorder";
+
+        chip.addEventListener("click", () => {
+          widget.config.activeLocationId = loc.id;
+          saveState();
+          container.innerHTML = "";
+          renderWeatherWidget(widget, container);
+        });
+
+        chip.addEventListener("dragstart", (e) => {
+          e.stopPropagation();
+          draggedWeatherLoc = { widgetId: widget.id, locId: loc.id };
+          chip.classList.add("tab-dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", loc.id);
+          }
+        });
+
+        chip.addEventListener("dragend", () => {
+          draggedWeatherLoc = null;
+          chip.classList.remove("tab-dragging");
+          bar.querySelectorAll(".tab-drop-target").forEach((el) => el.classList.remove("tab-drop-target"));
+        });
+
+        chip.addEventListener("dragover", (e) => {
+          if (!draggedWeatherLoc || draggedWeatherLoc.widgetId !== widget.id || draggedWeatherLoc.locId === loc.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          chip.classList.add("tab-drop-target");
+        });
+
+        chip.addEventListener("dragleave", () => {
+          chip.classList.remove("tab-drop-target");
+        });
+
+        chip.addEventListener("drop", (e) => {
+          if (!draggedWeatherLoc || draggedWeatherLoc.widgetId !== widget.id || draggedWeatherLoc.locId === loc.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          chip.classList.remove("tab-drop-target");
+          const fromIdx = locations.findIndex((l) => l.id === draggedWeatherLoc.locId);
+          const origTargetIdx = locations.findIndex((l) => l.id === loc.id);
+          draggedWeatherLoc = null;
+          if (fromIdx === -1 || origTargetIdx === -1) return;
+          const [moved] = locations.splice(fromIdx, 1);
+          const newTargetIdx = locations.findIndex((l) => l.id === loc.id);
+          const insertIdx = fromIdx < origTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+          locations.splice(insertIdx, 0, moved);
+          saveState();
+          container.innerHTML = "";
+          renderWeatherWidget(widget, container);
+        });
+
+        bar.appendChild(chip);
+      });
+      container.appendChild(bar);
+    }
+
+    const contentEl = document.createElement("div");
+    container.appendChild(contentEl);
+
+    const cacheKey = `weather_${widget.id}_${activeLoc.id}`;
+    const cached = runtimeCache[cacheKey];
     const isFresh = cached && cached.data && cached.data.hourly && Date.now() - cached.ts < 15 * 60 * 1000;
 
     if (isFresh) {
-      drawWeatherData(widget, container, cached.data);
+      drawWeatherData(widget, contentEl, cached.data);
       return;
     }
 
-    container.innerHTML = `<div class="widget-status">Loading local weather…</div>`;
+    contentEl.innerHTML = `<div class="widget-status">Loading ${escapeHtml(activeLoc.city || "local")} weather…</div>`;
 
     const fetchByCoords = (lat, lon, cityLabel) => {
       const unit = widget.config.unit === "C" ? "celsius" : "fahrenheit";
@@ -1167,21 +1377,21 @@
         .then((r) => r.json())
         .then((data) => {
           const payload = { ...data, cityLabel: cityLabel || "Local Weather" };
-          runtimeCache[widget.id] = { ts: Date.now(), data: payload };
+          runtimeCache[cacheKey] = { ts: Date.now(), data: payload };
           saveCache();
-          if (document.body.contains(container)) {
-            drawWeatherData(widget, container, payload);
+          if (document.body.contains(contentEl)) {
+            drawWeatherData(widget, contentEl, payload);
           }
         })
         .catch(() => {
-          if (document.body.contains(container)) {
-            container.innerHTML = `<div class="widget-status">Unable to fetch weather. Check internet or set a city in ⋯ settings.</div>`;
+          if (document.body.contains(contentEl)) {
+            contentEl.innerHTML = `<div class="widget-status">Unable to fetch weather. Check internet or set a city in ⋯ settings.</div>`;
           }
         });
     };
 
-    if (widget.config.lat != null && widget.config.lon != null) {
-      fetchByCoords(widget.config.lat, widget.config.lon, widget.config.city);
+    if (activeLoc.lat != null && activeLoc.lon != null) {
+      fetchByCoords(activeLoc.lat, activeLoc.lon, activeLoc.city);
     } else if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -1560,6 +1770,449 @@
       return cached ? cached.data : null;
     }
     return cached ? cached.data : null;
+  }
+
+  // ==========================================================================
+  // Widget: Stock Detail & Chart (Apple Stocks Style)
+  // ==========================================================================
+  const STOCK_CHART_RANGES = {
+    "1D": { range: "1d", interval: "5m" },
+    "1W": { range: "5d", interval: "30m" },
+    "1M": { range: "1mo", interval: "1d" },
+    "3M": { range: "3mo", interval: "1d" },
+    "6M": { range: "6mo", interval: "1d" },
+    YTD: { range: "ytd", interval: "1d" },
+    "1Y": { range: "1y", interval: "1d" },
+    "5Y": { range: "5y", interval: "1wk" },
+  };
+
+  function formatCompactVolume(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return "—";
+    if (n >= 1e12) return (n / 1e12).toFixed(2) + "T";
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    return String(Math.round(n));
+  }
+
+  async function fetchStockChartDetail(symbol, rangeKey = "1D", cacheMs = 15 * 60 * 1000) {
+    const sym = (symbol || "AVGO").trim().toUpperCase();
+    const spec = STOCK_CHART_RANGES[rangeKey] || STOCK_CHART_RANGES["1D"];
+    const cacheKey = `stockchart_${sym}_${rangeKey}`;
+    const cached = runtimeCache[cacheKey];
+    if (cached && Date.now() - cached.ts < cacheMs) {
+      return { data: cached.data, ts: cached.ts };
+    }
+
+    const saveDetail = (json) => {
+      const result = json?.chart?.result?.[0];
+      if (!result || !result.meta) return null;
+      const ts = Date.now();
+      runtimeCache[cacheKey] = { ts, data: result };
+      saveCache();
+      return { data: result, ts };
+    };
+
+    try {
+      if (localServerReady) await localServerReady;
+      if (localServerInfo) {
+        const res = await fetch(
+          `/api/stock-detail?symbol=${encodeURIComponent(sym)}&range=${encodeURIComponent(spec.range)}&interval=${encodeURIComponent(spec.interval)}`,
+          { cache: "no-store" }
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const saved = saveDetail(json?.data);
+          if (saved) return saved;
+        }
+      }
+
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${spec.range}&interval=${spec.interval}&includePrePost=true`;
+      const proxyUrls = [
+        `https://corsproxy.io/?${encodeURIComponent(yahooUrl)}`,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`,
+      ];
+      for (const pUrl of proxyUrls) {
+        try {
+          const res = await fetch(pUrl);
+          if (!res.ok) continue;
+          const json = await res.json();
+          const saved = saveDetail(json);
+          if (saved) return saved;
+        } catch (err) {
+          // Try next proxy
+        }
+      }
+    } catch (e) {
+      // Fall back to stale cache if available
+    }
+    return cached ? { data: cached.data, ts: cached.ts } : { data: null, ts: null };
+  }
+
+  function getStockChartSymbols(widget) {
+    if (Array.isArray(widget.config.symbols) && widget.config.symbols.length > 0) {
+      return widget.config.symbols;
+    }
+    const sym = (widget.config.symbol || "AVGO").trim().toUpperCase();
+    widget.config.symbols = [sym];
+    widget.config.activeSymbol = sym;
+    return widget.config.symbols;
+  }
+
+  let draggedStockSym = null;
+
+  function renderStockChartWidget(widget, container) {
+    container.innerHTML = "";
+    const symbols = getStockChartSymbols(widget);
+    let symbol = (widget.config.activeSymbol || widget.config.symbol || symbols[0] || "AVGO").trim().toUpperCase();
+    if (!symbols.includes(symbol)) symbol = symbols[0];
+    widget.config.activeSymbol = symbol;
+    widget.config.symbol = symbol;
+
+    if (symbols.length > 1) {
+      const bar = document.createElement("div");
+      bar.className = "news-topics-bar";
+      bar.style.marginBottom = "10px";
+      symbols.forEach((sym) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "topic-chip" + (sym === symbol ? " active" : "");
+        chip.textContent = sym;
+        chip.draggable = true;
+        chip.title = "Click to view · Drag to reorder";
+
+        chip.addEventListener("click", () => {
+          widget.config.activeSymbol = sym;
+          widget.config.symbol = sym;
+          saveState();
+          container.innerHTML = "";
+          renderStockChartWidget(widget, container);
+        });
+
+        chip.addEventListener("dragstart", (e) => {
+          e.stopPropagation();
+          draggedStockSym = { widgetId: widget.id, sym };
+          chip.classList.add("tab-dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", sym);
+          }
+        });
+
+        chip.addEventListener("dragend", () => {
+          draggedStockSym = null;
+          chip.classList.remove("tab-dragging");
+          bar.querySelectorAll(".tab-drop-target").forEach((el) => el.classList.remove("tab-drop-target"));
+        });
+
+        chip.addEventListener("dragover", (e) => {
+          if (!draggedStockSym || draggedStockSym.widgetId !== widget.id || draggedStockSym.sym === sym) return;
+          e.preventDefault();
+          e.stopPropagation();
+          chip.classList.add("tab-drop-target");
+        });
+
+        chip.addEventListener("dragleave", () => {
+          chip.classList.remove("tab-drop-target");
+        });
+
+        chip.addEventListener("drop", (e) => {
+          if (!draggedStockSym || draggedStockSym.widgetId !== widget.id || draggedStockSym.sym === sym) return;
+          e.preventDefault();
+          e.stopPropagation();
+          chip.classList.remove("tab-drop-target");
+          const fromIdx = symbols.indexOf(draggedStockSym.sym);
+          const origTargetIdx = symbols.indexOf(sym);
+          draggedStockSym = null;
+          if (fromIdx === -1 || origTargetIdx === -1) return;
+          const [moved] = symbols.splice(fromIdx, 1);
+          const newTargetIdx = symbols.indexOf(sym);
+          const insertIdx = fromIdx < origTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+          symbols.splice(insertIdx, 0, moved);
+          saveState();
+          container.innerHTML = "";
+          renderStockChartWidget(widget, container);
+        });
+
+        bar.appendChild(chip);
+      });
+      container.appendChild(bar);
+    }
+
+    const contentEl = document.createElement("div");
+    container.appendChild(contentEl);
+
+    const activeRange = STOCK_CHART_RANGES[widget.config.range] ? widget.config.range : "1D";
+    const refreshMinutes = widget.config.refreshMinutes !== undefined ? Number(widget.config.refreshMinutes) : 15;
+    const cacheMs = refreshMinutes > 0 ? refreshMinutes * 60 * 1000 : 24 * 60 * 60 * 1000;
+
+    contentEl.innerHTML = `<div class="widget-status">Loading ${escapeHtml(symbol)} chart…</div>`;
+
+    fetchStockChartDetail(symbol, activeRange, cacheMs).then(({ data, ts }) => {
+      if (!document.body.contains(contentEl)) return;
+      if (!data || !data.meta) {
+        contentEl.innerHTML = `<div class="widget-status">Unable to load ${escapeHtml(symbol)} chart right now.</div>`;
+        return;
+      }
+
+      const meta = data.meta;
+      const timestamps = Array.isArray(data.timestamp) ? data.timestamp : [];
+      const quote = data.indicators?.quote?.[0] || {};
+      const closes = Array.isArray(quote.close) ? quote.close : [];
+      const opens = Array.isArray(quote.open) ? quote.open : [];
+      const highs = Array.isArray(quote.high) ? quote.high : [];
+      const lows = Array.isArray(quote.low) ? quote.low : [];
+
+      const points = [];
+      for (let i = 0; i < Math.min(timestamps.length, closes.length); i++) {
+        if (typeof closes[i] === "number" && Number.isFinite(closes[i])) {
+          points.push({ t: timestamps[i] * 1000, v: closes[i] });
+        }
+      }
+
+      const price = Number(meta.regularMarketPrice ?? (points.length ? points[points.length - 1].v : 0));
+      const baseClose = Number(
+        activeRange === "1D"
+          ? (meta.chartPreviousClose ?? meta.previousClose ?? (points[0]?.v || price))
+          : (points[0]?.v || meta.chartPreviousClose || price)
+      );
+      const pct = baseClose ? ((price - baseClose) / baseClose) * 100 : 0;
+      const isUp = pct >= 0;
+      const sign = isUp ? "+" : "";
+
+      const extPrice =
+        typeof meta.postMarketPrice === "number"
+          ? meta.postMarketPrice
+          : typeof meta.preMarketPrice === "number"
+            ? meta.preMarketPrice
+            : null;
+      const extLabel = typeof meta.postMarketPrice === "number" ? "After Hours" : "Pre-Market";
+      const extPct = extPrice && price ? ((extPrice - price) / price) * 100 : 0;
+      const extUp = extPct >= 0;
+
+      const dayOpen = opens.find((v) => typeof v === "number") ?? meta.regularMarketPrice;
+      const validHighs = highs.filter((v) => typeof v === "number");
+      const validLows = lows.filter((v) => typeof v === "number");
+      const dayHigh = meta.regularMarketDayHigh ?? (validHighs.length ? Math.max(...validHighs) : null);
+      const dayLow = meta.regularMarketDayLow ?? (validLows.length ? Math.min(...validLows) : null);
+
+      const fmtPrice = (n) => (typeof n === "number" && Number.isFinite(n) ? n.toFixed(2) : "—");
+      const exchange = [meta.fullExchangeName || meta.exchangeName, meta.currency].filter(Boolean).join(" · ");
+
+      const rangeButtonsHtml = Object.keys(STOCK_CHART_RANGES)
+        .map(
+          (r) =>
+            `<button type="button" class="stock-range-btn ${r === activeRange ? "active" : ""}" data-range="${r}">${r}</button>`
+        )
+        .join("");
+
+      const stats = [
+        ["Open", fmtPrice(dayOpen)],
+        ["High", fmtPrice(dayHigh)],
+        ["Low", fmtPrice(dayLow)],
+        ["Vol", formatCompactVolume(meta.regularMarketVolume)],
+        ["52W H", fmtPrice(meta.fiftyTwoWeekHigh)],
+        ["52W L", fmtPrice(meta.fiftyTwoWeekLow)],
+        ["Prev Close", fmtPrice(meta.chartPreviousClose ?? meta.previousClose)],
+      ];
+      const statsHtml = stats
+        .map(
+          ([k, v]) => `
+            <div class="stock-stat-item">
+              <span class="stock-stat-label">${k}</span>
+              <span class="stock-stat-val">${v}</span>
+            </div>`
+        )
+        .join("");
+
+      const updatedStr = ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+
+      contentEl.innerHTML = `
+        <div class="stock-detail-header">
+          <div>
+            <div class="stock-detail-title-row">
+              <span class="stock-detail-sym">${escapeHtml(meta.symbol || symbol)}</span>
+              <span class="stock-detail-name">${escapeHtml(meta.shortName || meta.longName || "")}</span>
+            </div>
+            <div class="stock-detail-exchange">${escapeHtml(exchange)}</div>
+          </div>
+          <div class="stock-detail-quotes">
+            <div class="stock-quote-block">
+              <div class="stock-quote-main">
+                <span class="stock-quote-price">$${fmtPrice(price)}</span>
+                <span class="stock-quote-pct ${isUp ? "up" : "down"}">${sign}${pct.toFixed(2)}%</span>
+              </div>
+              <div class="stock-quote-sub">${activeRange === "1D" ? "Regular / Close" : activeRange + " Change"}</div>
+            </div>
+            ${
+              extPrice
+                ? `
+            <div class="stock-quote-block">
+              <div class="stock-quote-main">
+                <span class="stock-quote-price">$${fmtPrice(extPrice)}</span>
+                <span class="stock-quote-pct ${extUp ? "up" : "down"}">${extUp ? "+" : ""}${extPct.toFixed(2)}%</span>
+              </div>
+              <div class="stock-quote-sub">${extLabel}</div>
+            </div>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="stock-range-bar">${rangeButtonsHtml}</div>
+        <div class="stock-chart-wrap">
+          <div class="stock-chart-tooltip"></div>
+        </div>
+        <div class="stock-stats-grid">${statsHtml}</div>
+        <div class="form-hint" style="margin-top:8px;">
+          ${updatedStr ? `Updated ${updatedStr} · ` : ""}${refreshMinutes > 0 ? `Auto-updates every ${refreshMinutes} min` : "Manual refresh"}
+        </div>
+      `;
+
+      contentEl.querySelectorAll(".stock-range-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          widget.config.range = btn.dataset.range;
+          saveState();
+          container.innerHTML = "";
+          renderStockChartWidget(widget, container);
+        });
+      });
+
+      const chartWrap = contentEl.querySelector(".stock-chart-wrap");
+      const tooltipEl = contentEl.querySelector(".stock-chart-tooltip");
+      drawStockAreaSvg(chartWrap, tooltipEl, points, baseClose, isUp, activeRange, widget.id);
+    });
+  }
+
+  function drawStockAreaSvg(chartWrap, tooltipEl, points, baselineVal, isUp, activeRange, widgetId) {
+    if (!points || points.length < 2) {
+      const msg = document.createElement("div");
+      msg.className = "widget-status";
+      msg.textContent = "Not enough chart data for this timeframe.";
+      chartWrap.appendChild(msg);
+      return;
+    }
+
+    const W = 560;
+    const H = 190;
+    const padL = 4;
+    const padR = 46;
+    const padT = 10;
+    const padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const vals = points.map((p) => p.v);
+    let minV = Math.min(...vals, baselineVal || vals[0]);
+    let maxV = Math.max(...vals, baselineVal || vals[0]);
+    if (maxV === minV) {
+      maxV += 1;
+      minV -= 1;
+    }
+    const padRange = (maxV - minV) * 0.08;
+    minV -= padRange;
+    maxV += padRange;
+
+    const xFor = (i) => padL + (i / (points.length - 1)) * plotW;
+    const yFor = (v) => padT + ((maxV - v) / (maxV - minV)) * plotH;
+
+    const lineCoords = points.map((p, i) => `${xFor(i).toFixed(1)},${yFor(p.v).toFixed(1)}`);
+    const linePath = "M " + lineCoords.join(" L ");
+    const areaPath = `${linePath} L ${xFor(points.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L ${xFor(0).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+    const strokeColor = isUp ? "var(--positive)" : "var(--negative)";
+    const gradId = `scGrad_${widgetId}_${activeRange}`;
+
+    const yTicks = [maxV - padRange, (maxV + minV) / 2, minV + padRange];
+    const gridLines = yTicks
+      .map((val) => {
+        const y = yFor(val).toFixed(1);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="var(--glass-border)" stroke-width="0.8" />
+          <text x="${padL + plotW + 6}" y="${Number(y) + 3}" fill="var(--text-muted)" font-size="10" font-weight="600">${val.toFixed(2)}</text>
+        `;
+      })
+      .join("");
+
+    const baseY = yFor(baselineVal);
+    const baselineLine =
+      baselineVal >= minV && baselineVal <= maxV
+        ? `<line x1="${padL}" y1="${baseY.toFixed(1)}" x2="${padL + plotW}" y2="${baseY.toFixed(1)}" stroke="var(--text-muted)" stroke-dasharray="3,3" stroke-width="1" opacity="0.7" />`
+        : "";
+
+    const xTickCount = 4;
+    const xLabels = [];
+    for (let k = 0; k < xTickCount; k++) {
+      const idx = Math.round((k / (xTickCount - 1)) * (points.length - 1));
+      const dt = new Date(points[idx].t);
+      const label =
+        activeRange === "1D"
+          ? dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+          : activeRange === "5Y"
+            ? dt.toLocaleDateString([], { month: "short", year: "2-digit" })
+            : dt.toLocaleDateString([], { month: "short", day: "numeric" });
+      const x = xFor(idx).toFixed(1);
+      const anchor = k === 0 ? "start" : k === xTickCount - 1 ? "end" : "middle";
+      xLabels.push(
+        `<text x="${x}" y="${H - 4}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="10" font-weight="600">${escapeHtml(label)}</text>`
+      );
+    }
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.classList.add("stock-chart-svg");
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${strokeColor}" stop-opacity="0.38" />
+          <stop offset="100%" stop-color="${strokeColor}" stop-opacity="0.02" />
+        </linearGradient>
+      </defs>
+      ${gridLines}
+      ${baselineLine}
+      <path d="${areaPath}" fill="url(#${gradId})" />
+      <path d="${linePath}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      ${xLabels.join("")}
+      <line class="sc-hover-line" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="2,2" opacity="0" />
+      <circle class="sc-hover-dot" cx="0" cy="0" r="4" fill="${strokeColor}" stroke="var(--bg-base)" stroke-width="1.5" opacity="0" />
+    `;
+    chartWrap.appendChild(svg);
+
+    const hoverLine = svg.querySelector(".sc-hover-line");
+    const hoverDot = svg.querySelector(".sc-hover-dot");
+
+    const showAtClientX = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      const relX = ((clientX - rect.left) / rect.width) * W;
+      const ratio = Math.max(0, Math.min(1, (relX - padL) / plotW));
+      const idx = Math.round(ratio * (points.length - 1));
+      const pt = points[idx];
+      const cx = xFor(idx);
+      const cy = yFor(pt.v);
+
+      hoverLine.setAttribute("x1", cx.toFixed(1));
+      hoverLine.setAttribute("x2", cx.toFixed(1));
+      hoverLine.setAttribute("opacity", "0.85");
+      hoverDot.setAttribute("cx", cx.toFixed(1));
+      hoverDot.setAttribute("cy", cy.toFixed(1));
+      hoverDot.setAttribute("opacity", "1");
+
+      const dt = new Date(pt.t);
+      const timeText =
+        activeRange === "1D" || activeRange === "1W"
+          ? dt.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+          : dt.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+      tooltipEl.textContent = `$${pt.v.toFixed(2)} · ${timeText}`;
+      tooltipEl.classList.add("visible");
+    };
+
+    svg.addEventListener("mousemove", (e) => showAtClientX(e.clientX));
+    svg.addEventListener("mouseleave", () => {
+      hoverLine.setAttribute("opacity", "0");
+      hoverDot.setAttribute("opacity", "0");
+      tooltipEl.classList.remove("visible");
+    });
   }
 
   // ==========================================================================
@@ -1971,7 +2624,8 @@
     const tab = getActiveTab();
     const widget = tab.widgets.find((w) => w.id === widgetId);
     if (!widget) return;
-    const existing = bookmarkId ? widget.config.items.find((b) => b.id === bookmarkId) : null;
+    const activeSec = getActiveBookmarkSection(widget);
+    const existing = bookmarkId ? activeSec.items.find((b) => b.id === bookmarkId) : null;
     const groups = tab.widgets.filter((w) => w.type === "bookmarks");
     const groupOptions = groups
       .map(
@@ -2018,8 +2672,9 @@
               }
             } else {
               const targetWidget = tab.widgets.find((w) => w.id === targetGroupId) || widget;
-              targetWidget.config.items = targetWidget.config.items || [];
-              targetWidget.config.items.push({ id: uid("b"), name: finalName, url: sanitizeUrl(url) });
+              const targetSec = getActiveBookmarkSection(targetWidget);
+              targetSec.items.push({ id: uid("b"), name: finalName, url: sanitizeUrl(url) });
+              targetWidget.config.items = targetSec.items;
             }
             saveState();
             closeModal();
@@ -2036,6 +2691,7 @@
       { type: "weather", icon: "🌤", title: "Local Weather", desc: "Forecast & current conditions" },
       { type: "sun", icon: "🌅", title: "Sun (Sunrise & Sunset)", desc: "Sunrise, sunset & daylight hours" },
       { type: "stocks", icon: "📈", title: "Stocks & Crypto", desc: "Track AVGO, AAPL, BTC-USD & more" },
+      { type: "stockchart", icon: "📊", title: "Stock Detail & Chart", desc: "Apple Stocks-style chart & stats" },
       { type: "news", icon: "📰", title: "Custom News", desc: "Pick your own news topics or RSS" },
       { type: "clock", icon: "🕒", title: "Clock & Date", desc: "Clean digital time & date card" },
       { type: "notes", icon: "📝", title: "Quick Notes", desc: "Auto-saved personal scratchpad" },
@@ -2067,6 +2723,18 @@
             title: "Watchlist",
             icon: "📈",
             config: { mode: "cards", refreshMinutes: 15, symbols: [{ symbol: "AVGO", label: "Broadcom Inc." }] },
+          },
+          stockchart: {
+            title: "Stock Chart",
+            icon: "📊",
+            config: {
+              symbols: ["AVGO", "AAPL", "NVDA"],
+              activeSymbol: "AVGO",
+              symbol: "AVGO",
+              range: "1D",
+              refreshMinutes: 15,
+              colSpan: 2,
+            },
           },
           news: {
             title: "My News",
@@ -2108,21 +2776,36 @@
     const w = tab.widgets.find((x) => x.id === widgetId);
     if (!w) return;
 
+    let draftWeatherLocs = null;
+    let draftBmSections = null;
     let extraHtml = "";
-    if (w.type === "weather" || w.type === "sun") {
+    if (w.type === "weather") {
+      draftWeatherLocs = getWeatherLocations(w).map((l) => ({ ...l }));
       extraHtml = `
         <div class="form-group">
-          <label for="ws-city">City Name (leave blank for automatic GPS location)</label>
-          <input id="ws-city" class="form-control" value="${escapeHtml(w.config.city || "")}" placeholder="e.g., Austin, TX" />
+          <label>Locations (drag to reorder or click + to add)</label>
+          <div id="ws-weather-locs" class="weather-locs-list"></div>
+          <div style="display:flex; gap:8px; margin-top:6px;">
+            <input id="ws-add-city-input" class="form-control" placeholder="Add city (e.g., Dillsburg, PA)" />
+            <button type="button" id="ws-add-city-btn" class="pill-btn primary small">Add</button>
+            <button type="button" id="ws-add-gps-btn" class="pill-btn small" title="Add automatic GPS location">GPS</button>
+          </div>
+          <span class="form-hint">You can also drag the location pills directly on the widget to reorder them.</span>
         </div>
-        ${w.type === "weather" ? `
         <div class="form-group">
           <label for="ws-unit">Temperature Unit</label>
           <select id="ws-unit" class="form-control">
             <option value="F" ${w.config.unit !== "C" ? "selected" : ""}>Fahrenheit (°F)</option>
             <option value="C" ${w.config.unit === "C" ? "selected" : ""}>Celsius (°C)</option>
           </select>
-        </div>` : ""}
+        </div>
+      `;
+    } else if (w.type === "sun") {
+      extraHtml = `
+        <div class="form-group">
+          <label for="ws-city">City Name (leave blank for automatic GPS location)</label>
+          <input id="ws-city" class="form-control" value="${escapeHtml(w.config.city || "")}" placeholder="e.g., Austin, TX" />
+        </div>
       `;
     } else if (w.type === "stocks") {
       const textVal = (w.config.symbols || []).map((s) => `${s.symbol}${s.label ? " | " + s.label : ""}`).join("\n");
@@ -2149,6 +2832,39 @@
           <label for="ws-symbols">Tickers (one per line: SYMBOL | Label)</label>
           <textarea id="ws-symbols" class="notes-textarea" rows="5">${escapeHtml(textVal)}</textarea>
           <span class="form-hint">Example: AVGO | Broadcom Inc.</span>
+        </div>
+      `;
+    } else if (w.type === "stockchart") {
+      const currentRefresh = w.config.refreshMinutes !== undefined ? Number(w.config.refreshMinutes) : 15;
+      const curRange = STOCK_CHART_RANGES[w.config.range] ? w.config.range : "1D";
+      const symsVal = getStockChartSymbols(w).join(", ");
+      const rangeOpts = Object.keys(STOCK_CHART_RANGES)
+        .map((r) => `<option value="${r}" ${r === curRange ? "selected" : ""}>${r}</option>`)
+        .join("");
+      extraHtml = `
+        <div class="form-group">
+          <label for="ws-sc-symbols">Ticker Symbols (comma-separated)</label>
+          <input id="ws-sc-symbols" class="form-control" value="${escapeHtml(symsVal)}" placeholder="AVGO, AAPL, NVDA" />
+          <span class="form-hint">Drag the ticker pills directly on the widget to reorder them.</span>
+        </div>
+        <div class="form-group">
+          <label for="ws-sc-range">Default Timeframe</label>
+          <select id="ws-sc-range" class="form-control">${rangeOpts}</select>
+        </div>
+        <div class="form-group">
+          <label for="ws-sc-refresh">Auto-Refresh Interval</label>
+          <select id="ws-sc-refresh" class="form-control">
+            <option value="5" ${currentRefresh === 5 ? "selected" : ""}>Every 5 minutes</option>
+            <option value="15" ${currentRefresh === 15 ? "selected" : ""}>Every 15 minutes (Recommended)</option>
+            <option value="30" ${currentRefresh === 30 ? "selected" : ""}>Every 30 minutes</option>
+            <option value="60" ${currentRefresh === 60 ? "selected" : ""}>Every 60 minutes</option>
+            <option value="0" ${currentRefresh === 0 ? "selected" : ""}>Manual only (click ↻)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="ws-sc-cols">Columns to Span (1–6)</label>
+          <input id="ws-sc-cols" type="number" class="form-control" value="${Number(w.config.colSpan || 2)}" min="1" max="6" />
+          <span class="form-hint">Values above 1 span across multiple columns at the top of the tab.</span>
         </div>
       `;
     } else if (w.type === "news") {
@@ -2227,7 +2943,17 @@
         </div>
       `;
     } else if (w.type === "bookmarks") {
+      draftBmSections = getBookmarkSections(w).map((s) => ({ ...s, items: [...(s.items || [])] }));
       extraHtml = `
+        <div class="form-group">
+          <label>Subject Sections (drag to reorder or add new)</label>
+          <div id="ws-bm-sections" class="weather-locs-list"></div>
+          <div style="display:flex; gap:8px; margin-top:6px;">
+            <input id="ws-add-bm-sec-input" class="form-control" placeholder="Add subject (e.g., Cloud, AI, Tools)" />
+            <button type="button" id="ws-add-bm-sec-btn" class="pill-btn primary small">Add</button>
+          </div>
+          <span class="form-hint">You can also drag the subject pills directly on the widget to reorder them.</span>
+        </div>
         <div class="form-group">
           <label><input id="ws-newtab" type="checkbox" ${w.config.openInNewTab !== false ? "checked" : ""} /> Open links in a new tab</label>
         </div>
@@ -2293,11 +3019,23 @@
               w.color = activeSwatch.dataset.color || "auto";
             }
 
-            if (w.type === "weather" || w.type === "sun") {
-              const city = $("#ws-city").value.trim();
-              if (w.type === "weather") {
-                w.config.unit = $("#ws-unit").value;
+            if (w.type === "weather") {
+              w.config.unit = $("#ws-unit").value;
+              if (draftWeatherLocs && draftWeatherLocs.length > 0) {
+                w.config.locations = draftWeatherLocs;
+                const active =
+                  draftWeatherLocs.find((l) => l.id === w.config.activeLocationId) || draftWeatherLocs[0];
+                w.config.activeLocationId = active.id;
+                w.config.city = active.city;
+                w.config.lat = active.lat;
+                w.config.lon = active.lon;
               }
+              Object.keys(runtimeCache).forEach((k) => {
+                if (k.startsWith("weather_" + w.id + "_")) delete runtimeCache[k];
+              });
+              saveCache();
+            } else if (w.type === "sun") {
+              const city = $("#ws-city").value.trim();
               w.config.city = city;
               if (city) {
                 try {
@@ -2315,7 +3053,6 @@
                 w.config.lat = null;
                 w.config.lon = null;
               }
-              delete runtimeCache[w.id];
               delete runtimeCache["sun_" + w.id];
               saveCache();
             } else if (w.type === "stocks") {
@@ -2326,6 +3063,20 @@
                 const [sym, lbl] = line.split("|").map((p) => p.trim());
                 return { symbol: (sym || "").toUpperCase(), label: lbl || "" };
               });
+            } else if (w.type === "stockchart") {
+              const rawSyms = $("#ws-sc-symbols")
+                .value.split(",")
+                .map((s) => s.trim().toUpperCase())
+                .filter(Boolean);
+              const uniqueSyms = Array.from(new Set(rawSyms));
+              w.config.symbols = uniqueSyms.length > 0 ? uniqueSyms : ["AVGO"];
+              if (!w.config.symbols.includes(w.config.activeSymbol)) {
+                w.config.activeSymbol = w.config.symbols[0];
+              }
+              w.config.symbol = w.config.activeSymbol;
+              w.config.range = $("#ws-sc-range").value || "1D";
+              w.config.refreshMinutes = Number($("#ws-sc-refresh").value);
+              w.config.colSpan = Math.max(1, Math.min(6, Number($("#ws-sc-cols").value) || 1));
             } else if (w.type === "news") {
               const topics = $("#ws-topics").value.split(",").map((t) => t.trim()).filter(Boolean);
               w.config.topics = topics;
@@ -2355,6 +3106,13 @@
               w.config.use24h = $("#ws-24h").checked;
             } else if (w.type === "bookmarks") {
               w.config.openInNewTab = $("#ws-newtab").checked;
+              if (draftBmSections && draftBmSections.length > 0) {
+                w.config.sections = draftBmSections;
+                const active =
+                  draftBmSections.find((s) => s.id === w.config.activeSectionId) || draftBmSections[0];
+                w.config.activeSectionId = active.id;
+                w.config.items = active.items || [];
+              }
             }
 
             const targetTabId = $("#ws-target-tab") ? $("#ws-target-tab").value : tab.id;
@@ -2386,6 +3144,257 @@
         btn.classList.add("active");
       });
     });
+
+    if (w.type === "weather" && draftWeatherLocs) {
+      let draggedModalLocId = null;
+      const locsContainer = $("#ws-weather-locs");
+
+      const renderLocRows = () => {
+        locsContainer.innerHTML = "";
+        draftWeatherLocs.forEach((loc, idx) => {
+          const row = document.createElement("div");
+          row.className = "weather-loc-row";
+          row.draggable = draftWeatherLocs.length > 1;
+
+          row.addEventListener("dragstart", () => {
+            draggedModalLocId = loc.id;
+            row.classList.add("bm-dragging");
+          });
+          row.addEventListener("dragend", () => {
+            draggedModalLocId = null;
+            row.classList.remove("bm-dragging");
+            locsContainer.querySelectorAll(".bm-insert-before").forEach((el) => el.classList.remove("bm-insert-before"));
+          });
+          row.addEventListener("dragover", (e) => {
+            if (!draggedModalLocId || draggedModalLocId === loc.id) return;
+            e.preventDefault();
+            row.classList.add("bm-insert-before");
+          });
+          row.addEventListener("dragleave", () => {
+            row.classList.remove("bm-insert-before");
+          });
+          row.addEventListener("drop", (e) => {
+            if (!draggedModalLocId || draggedModalLocId === loc.id) return;
+            e.preventDefault();
+            row.classList.remove("bm-insert-before");
+            const fromIdx = draftWeatherLocs.findIndex((x) => x.id === draggedModalLocId);
+            const toIdx = draftWeatherLocs.findIndex((x) => x.id === loc.id);
+            draggedModalLocId = null;
+            if (fromIdx === -1 || toIdx === -1) return;
+            const [moved] = draftWeatherLocs.splice(fromIdx, 1);
+            draftWeatherLocs.splice(toIdx, 0, moved);
+            renderLocRows();
+          });
+
+          const grip = document.createElement("span");
+          grip.className = "bm-drag-handle";
+          grip.style.opacity = "0.7";
+          grip.textContent = "⋮⋮";
+
+          const label = document.createElement("span");
+          label.className = "weather-loc-name";
+          label.textContent = loc.city || "Current Location (GPS)";
+
+          const upBtn = document.createElement("button");
+          upBtn.type = "button";
+          upBtn.className = "icon-btn tiny";
+          upBtn.title = "Move up";
+          upBtn.textContent = "↑";
+          upBtn.disabled = idx === 0;
+          upBtn.addEventListener("click", () => {
+            const [m] = draftWeatherLocs.splice(idx, 1);
+            draftWeatherLocs.splice(idx - 1, 0, m);
+            renderLocRows();
+          });
+
+          const downBtn = document.createElement("button");
+          downBtn.type = "button";
+          downBtn.className = "icon-btn tiny";
+          downBtn.title = "Move down";
+          downBtn.textContent = "↓";
+          downBtn.disabled = idx === draftWeatherLocs.length - 1;
+          downBtn.addEventListener("click", () => {
+            const [m] = draftWeatherLocs.splice(idx, 1);
+            draftWeatherLocs.splice(idx + 1, 0, m);
+            renderLocRows();
+          });
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "icon-btn tiny";
+          delBtn.title = "Remove location";
+          delBtn.innerHTML = ICONS.close;
+          delBtn.disabled = draftWeatherLocs.length <= 1;
+          delBtn.addEventListener("click", () => {
+            if (draftWeatherLocs.length <= 1) return;
+            draftWeatherLocs.splice(idx, 1);
+            renderLocRows();
+          });
+
+          row.append(grip, label, upBtn, downBtn, delBtn);
+          locsContainer.appendChild(row);
+        });
+      };
+
+      renderLocRows();
+
+      const addCity = async () => {
+        const input = $("#ws-add-city-input");
+        const city = input.value.trim();
+        if (!city) return;
+        const btn = $("#ws-add-city-btn");
+        btn.disabled = true;
+        btn.textContent = "…";
+        try {
+          const geo = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1`);
+          const gJson = await geo.json();
+          if (gJson.results && gJson.results[0]) {
+            const r = gJson.results[0];
+            draftWeatherLocs.push({ id: uid("loc"), city: r.name, lat: r.latitude, lon: r.longitude });
+            input.value = "";
+            renderLocRows();
+          } else {
+            showToast(`Could not find "${city}".`);
+          }
+        } catch (err) {
+          showToast("Network error looking up city.");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Add";
+        }
+      };
+
+      $("#ws-add-city-btn").addEventListener("click", addCity);
+      $("#ws-add-city-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addCity();
+        }
+      });
+      $("#ws-add-gps-btn").addEventListener("click", () => {
+        draftWeatherLocs.push({ id: uid("loc"), city: "", lat: null, lon: null });
+        renderLocRows();
+      });
+    }
+
+    if (w.type === "bookmarks" && draftBmSections) {
+      let draggedModalSecId = null;
+      const secsContainer = $("#ws-bm-sections");
+
+      const renderSecRows = () => {
+        secsContainer.innerHTML = "";
+        draftBmSections.forEach((sec, idx) => {
+          const row = document.createElement("div");
+          row.className = "weather-loc-row";
+          row.draggable = draftBmSections.length > 1;
+
+          row.addEventListener("dragstart", () => {
+            draggedModalSecId = sec.id;
+            row.classList.add("bm-dragging");
+          });
+          row.addEventListener("dragend", () => {
+            draggedModalSecId = null;
+            row.classList.remove("bm-dragging");
+            secsContainer.querySelectorAll(".bm-insert-before").forEach((el) => el.classList.remove("bm-insert-before"));
+          });
+          row.addEventListener("dragover", (e) => {
+            if (!draggedModalSecId || draggedModalSecId === sec.id) return;
+            e.preventDefault();
+            row.classList.add("bm-insert-before");
+          });
+          row.addEventListener("dragleave", () => {
+            row.classList.remove("bm-insert-before");
+          });
+          row.addEventListener("drop", (e) => {
+            if (!draggedModalSecId || draggedModalSecId === sec.id) return;
+            e.preventDefault();
+            row.classList.remove("bm-insert-before");
+            const fromIdx = draftBmSections.findIndex((x) => x.id === draggedModalSecId);
+            const toIdx = draftBmSections.findIndex((x) => x.id === sec.id);
+            draggedModalSecId = null;
+            if (fromIdx === -1 || toIdx === -1) return;
+            const [moved] = draftBmSections.splice(fromIdx, 1);
+            draftBmSections.splice(toIdx, 0, moved);
+            renderSecRows();
+          });
+
+          const grip = document.createElement("span");
+          grip.className = "bm-drag-handle";
+          grip.style.opacity = "0.7";
+          grip.textContent = "⋮⋮";
+
+          const nameInput = document.createElement("input");
+          nameInput.className = "form-control";
+          nameInput.style.padding = "4px 8px";
+          nameInput.style.fontSize = "0.84rem";
+          nameInput.value = sec.name || "Untitled";
+          nameInput.addEventListener("input", () => {
+            sec.name = nameInput.value.trim() || "Untitled";
+          });
+
+          const upBtn = document.createElement("button");
+          upBtn.type = "button";
+          upBtn.className = "icon-btn tiny";
+          upBtn.title = "Move up";
+          upBtn.textContent = "↑";
+          upBtn.disabled = idx === 0;
+          upBtn.addEventListener("click", () => {
+            const [m] = draftBmSections.splice(idx, 1);
+            draftBmSections.splice(idx - 1, 0, m);
+            renderSecRows();
+          });
+
+          const downBtn = document.createElement("button");
+          downBtn.type = "button";
+          downBtn.className = "icon-btn tiny";
+          downBtn.title = "Move down";
+          downBtn.textContent = "↓";
+          downBtn.disabled = idx === draftBmSections.length - 1;
+          downBtn.addEventListener("click", () => {
+            const [m] = draftBmSections.splice(idx, 1);
+            draftBmSections.splice(idx + 1, 0, m);
+            renderSecRows();
+          });
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "icon-btn tiny";
+          delBtn.title = "Remove section";
+          delBtn.innerHTML = ICONS.close;
+          delBtn.disabled = draftBmSections.length <= 1;
+          delBtn.addEventListener("click", () => {
+            if (draftBmSections.length <= 1) return;
+            if (sec.items && sec.items.length > 0 && !confirm(`Delete "${sec.name}" and its ${sec.items.length} link(s)?`)) {
+              return;
+            }
+            draftBmSections.splice(idx, 1);
+            renderSecRows();
+          });
+
+          row.append(grip, nameInput, upBtn, downBtn, delBtn);
+          secsContainer.appendChild(row);
+        });
+      };
+
+      renderSecRows();
+
+      const addSec = () => {
+        const input = $("#ws-add-bm-sec-input");
+        const name = input.value.trim();
+        if (!name) return;
+        draftBmSections.push({ id: uid("sec"), name, items: [] });
+        input.value = "";
+        renderSecRows();
+      };
+
+      $("#ws-add-bm-sec-btn").addEventListener("click", addSec);
+      $("#ws-add-bm-sec-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addSec();
+        }
+      });
+    }
   }
 
   // ==========================================================================
@@ -3196,6 +4205,23 @@
               if (card) {
                 card.innerHTML = "";
                 renderStocksWidget(w, card);
+              }
+            }
+          });
+
+        getActiveTab()
+          .widgets.filter((w) => w.type === "stockchart")
+          .forEach((w) => {
+            const mins = w.config.refreshMinutes !== undefined ? Number(w.config.refreshMinutes) : 15;
+            if (mins <= 0) return;
+            const sym = (w.config.activeSymbol || getStockChartSymbols(w)[0] || "AVGO").trim().toUpperCase();
+            const rng = STOCK_CHART_RANGES[w.config.range] ? w.config.range : "1D";
+            const cached = runtimeCache[`stockchart_${sym}_${rng}`];
+            if (!cached || Date.now() - cached.ts >= mins * 60 * 1000) {
+              const card = document.querySelector(`.widget-card[data-widget-id="${w.id}"] .widget-body`);
+              if (card) {
+                card.innerHTML = "";
+                renderStockChartWidget(w, card);
               }
             }
           });

@@ -175,6 +175,28 @@ def fetch_rss_feed(rss_url):
     return {"status": "ok", "feed": {"title": feed_title}, "items": items}
 
 
+def fetch_yahoo_chart(symbol, range_str="1d", interval_str="5m"):
+    from urllib.parse import quote
+
+    sym = quote(symbol.strip().upper(), safe="-^=.")
+    rng = quote(range_str, safe="")
+    iv = quote(interval_str, safe="")
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
+        f"?range={rng}&interval={iv}&includePrePost=true"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) StartPage/1.0",
+            "Accept": "application/json",
+        },
+    )
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 class StartPageHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(APP_DIR), **kwargs)
@@ -238,6 +260,21 @@ class StartPageHandler(SimpleHTTPRequestHandler):
                 self._send_json(200, fetch_rss_feed(rss_url))
             except Exception as exc:
                 self._send_json(502, {"status": "error", "error": str(exc)})
+            return
+
+        if parsed.path == "/api/stock-detail":
+            qs = parse_qs(parsed.query)
+            symbol = (qs.get("symbol") or [""])[0].strip().upper()
+            range_str = (qs.get("range") or ["1d"])[0].strip()
+            interval_str = (qs.get("interval") or ["5m"])[0].strip()
+            if not symbol:
+                self._send_json(400, {"ok": False, "error": "Missing symbol"})
+                return
+            try:
+                data = fetch_yahoo_chart(symbol, range_str, interval_str)
+                self._send_json(200, {"ok": True, "data": data})
+            except Exception as exc:
+                self._send_json(502, {"ok": False, "error": str(exc)})
             return
 
         if parsed.path in ("/server-config.json", "/server.py", "/manage-service.sh"):

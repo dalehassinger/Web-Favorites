@@ -1229,6 +1229,180 @@ body.edit-mode .bm-drag-handle {
 }
 
 /* ==========================================================================
+   Stock Detail & Chart Widget (Apple Stocks Style)
+   ========================================================================== */
+.stock-detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.stock-detail-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stock-detail-sym {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.stock-detail-name {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.stock-detail-exchange {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.stock-detail-quotes {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.stock-quote-block {
+  text-align: right;
+}
+
+.stock-quote-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-quote-price {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.stock-quote-pct {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.stock-quote-pct.up {
+  color: var(--positive);
+}
+
+.stock-quote-pct.down {
+  color: var(--negative);
+}
+
+.stock-quote-sub {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.stock-range-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
+}
+
+.stock-range-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.stock-range-btn:hover {
+  background: var(--glass-highlight);
+  color: var(--text-primary);
+}
+
+.stock-range-btn.active {
+  background: var(--glass-bg-hover);
+  color: var(--text-primary);
+  border: 1px solid var(--glass-border);
+}
+
+.stock-chart-wrap {
+  position: relative;
+  margin-top: 8px;
+  width: 100%;
+  user-select: none;
+}
+
+.stock-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.stock-chart-tooltip {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-base);
+  border: 1px solid var(--glass-border);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.stock-chart-tooltip.visible {
+  opacity: 1;
+}
+
+.stock-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 6px 14px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
+}
+
+.stock-stat-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.76rem;
+}
+
+.stock-stat-label {
+  color: var(--text-muted);
+}
+
+.stock-stat-val {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
    Custom News Widget
    ========================================================================== */
 .news-topics-bar {
@@ -1543,6 +1717,32 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.25);
   flex-shrink: 0;
+}
+
+.weather-locs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.weather-loc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-highlight);
+  border: 1px solid var(--glass-border);
+}
+
+.weather-loc-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .widget-type-grid {
