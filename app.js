@@ -409,6 +409,9 @@
       const info = await res.json();
       if (!info || !info.ok) return;
       localServerInfo = info;
+      document.querySelectorAll("a[data-file-href]").forEach((a) => {
+        a.href = resolveBookmarkHref(a.dataset.fileHref);
+      });
       if (info.sync_file && !state.settings.syncFilePath) {
         state.settings.syncFilePath = info.sync_file;
       }
@@ -515,7 +518,7 @@
   }
 
   function sanitizeUrl(url) {
-    const trimmed = String(url || "").trim();
+    const trimmed = String(url || "").trim().replace(/^https?:\/\/(?=file:\/\/)/i, "");
     if (!trimmed) return "https://example.com";
     if (/^(https?:\/\/|file:\/\/|mailto:)/i.test(trimmed)) return trimmed;
     if (trimmed.startsWith("/")) return "file://" + trimmed;
@@ -1201,8 +1204,14 @@
       link.draggable = false;
       link.href = resolveBookmarkHref(cleanHref);
       if (isFileLink) {
-        link.addEventListener("click", () => {
-          link.href = resolveBookmarkHref(cleanHref);
+        link.dataset.fileHref = cleanHref;
+        link.addEventListener("click", (e) => {
+          if (localServerInfo) {
+            link.href = resolveBookmarkHref(cleanHref);
+          } else if (window.location.protocol !== "file:") {
+            e.preventDefault();
+            showToast("Local server not detected — open StartPage via http://127.0.0.1:8088 to open file:// links.");
+          }
         });
       }
       if (widget.config.openInNewTab !== false) {
