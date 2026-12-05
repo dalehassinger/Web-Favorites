@@ -517,13 +517,18 @@
   function sanitizeUrl(url) {
     const trimmed = String(url || "").trim();
     if (!trimmed) return "https://example.com";
-    if (/^(https?:\/\/|mailto:)/i.test(trimmed)) return trimmed;
+    if (/^(https?:\/\/|file:\/\/|mailto:)/i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith("/")) return "file://" + trimmed;
     return "https://" + trimmed;
   }
 
   function getDomain(url) {
     try {
-      return new URL(sanitizeUrl(url)).hostname.replace(/^www\./, "");
+      const u = new URL(sanitizeUrl(url));
+      if (u.protocol === "file:") {
+        return u.pathname.split("/").filter(Boolean).pop() || "Local File";
+      }
+      return u.hostname.replace(/^www\./, "") || url;
     } catch (e) {
       return url;
     }
@@ -1186,25 +1191,35 @@
         link.rel = "noopener noreferrer";
       }
 
-      const domain = getDomain(bm.url);
-      const img = document.createElement("img");
-      img.className = "bookmark-favicon";
-      img.alt = "";
-      img.loading = "lazy";
-      img.draggable = false;
-      img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
-      img.addEventListener("error", () => {
-        const fallback = document.createElement("span");
-        fallback.className = "bookmark-fallback-icon";
-        fallback.textContent = (bm.name || domain || "?").charAt(0).toUpperCase();
-        img.replaceWith(fallback);
-      });
+      const cleanHref = sanitizeUrl(bm.url);
+      const isFileLink = /^file:\/\//i.test(cleanHref);
+      const domain = getDomain(cleanHref);
+      let iconEl;
+      if (isFileLink) {
+        iconEl = document.createElement("span");
+        iconEl.className = "bookmark-fallback-icon";
+        iconEl.textContent = "📄";
+      } else {
+        const img = document.createElement("img");
+        img.className = "bookmark-favicon";
+        img.alt = "";
+        img.loading = "lazy";
+        img.draggable = false;
+        img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+        img.addEventListener("error", () => {
+          const fallback = document.createElement("span");
+          fallback.className = "bookmark-fallback-icon";
+          fallback.textContent = (bm.name || domain || "?").charAt(0).toUpperCase();
+          img.replaceWith(fallback);
+        });
+        iconEl = img;
+      }
 
       const meta = document.createElement("div");
       meta.className = "bookmark-meta";
       meta.innerHTML = `<span class="bookmark-name">${escapeHtml(bm.name)}</span><span class="bookmark-url">${escapeHtml(domain)}</span>`;
 
-      link.append(img, meta);
+      link.append(iconEl, meta);
       row.append(handle, link);
 
       const controls = document.createElement("div");
