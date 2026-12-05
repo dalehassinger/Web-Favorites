@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 SCRIPT_PATH = Path(__file__).resolve()
@@ -279,6 +279,26 @@ class StartPageHandler(SimpleHTTPRequestHandler):
 
         if parsed.path in ("/server-config.json", "/server.py", "/manage-service.sh"):
             self._send_json(403, {"ok": False, "error": "Forbidden"})
+            return
+
+        if parsed.path.startswith("/local-file/"):
+            rel_path = unquote(parsed.path[len("/local-file"):])
+            target_file = Path(rel_path).resolve()
+            if target_file.is_dir():
+                target_file = target_file / "index.html"
+            if not target_file.exists() or not target_file.is_file():
+                self._send_json(404, {"ok": False, "error": f"File not found: {target_file}"})
+                return
+            try:
+                data = target_file.read_bytes()
+                ctype, _ = mimetypes.guess_type(str(target_file))
+                self.send_response(200)
+                self.send_header("Content-Type", ctype or "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as exc:
+                self._send_json(403, {"ok": False, "error": str(exc)})
             return
 
         if parsed.path.startswith("/favicon") or parsed.path.startswith("/apple-touch-icon"):

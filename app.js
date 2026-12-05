@@ -534,6 +534,18 @@
     }
   }
 
+  function resolveBookmarkHref(cleanHref) {
+    if (localServerInfo && /^file:\/\//i.test(cleanHref)) {
+      try {
+        const u = new URL(cleanHref);
+        return "/local-file" + u.pathname + u.search + u.hash;
+      } catch (e) {
+        return cleanHref;
+      }
+    }
+    return cleanHref;
+  }
+
   // ==========================================================================
   // Appearance & Theme Application
   // ==========================================================================
@@ -1182,17 +1194,22 @@
       handle.title = "Drag to reorder or move to another group";
       handle.textContent = "⋮⋮";
 
+      const cleanHref = sanitizeUrl(bm.url);
+      const isFileLink = /^file:\/\//i.test(cleanHref);
       const link = document.createElement("a");
       link.className = "bookmark-link";
       link.draggable = false;
-      link.href = sanitizeUrl(bm.url);
+      link.href = resolveBookmarkHref(cleanHref);
+      if (isFileLink) {
+        link.addEventListener("click", () => {
+          link.href = resolveBookmarkHref(cleanHref);
+        });
+      }
       if (widget.config.openInNewTab !== false) {
         link.target = "_blank";
         link.rel = "noopener noreferrer";
       }
 
-      const cleanHref = sanitizeUrl(bm.url);
-      const isFileLink = /^file:\/\//i.test(cleanHref);
       const domain = getDomain(cleanHref);
       let iconEl;
       if (isFileLink) {
